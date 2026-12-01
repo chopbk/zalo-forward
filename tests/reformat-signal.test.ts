@@ -108,6 +108,74 @@ A/C sửa lệnh chờ theo các mức giá mới nhé ạ!`;
     );
   });
 
+  it('tradingview pending new bare ticker', () => {
+    const old = `🔹 [Chờ] Mua SILVERH2027 tại giá 43.677
+Dừng lỗ: 42.960 · Chốt lời: 45.684
+A/C đặt lệnh Buy Limit nhé ạ!`;
+    expect(reformatSignalMessage(old)).toBe(
+      `🔔 [CHỜ MUA] SILVERH2027
+
+🟢 Giá chờ mua (Buy Limit): 43.677
+🛑 Dừng lỗ: 42.960
+🎯 Chốt lời: 45.684
+
+📌 A/C tiến hành đặt lệnh Buy Limit theo mức giá trên, đồng thời thiết lập Dừng lỗ và Chốt lời tương ứng nhé ạ`,
+    );
+  });
+
+  it('tradingview pending update compact bare ticker', () => {
+    const old = `🔹 [Chờ] Cập nhật lệnh chờ mua SILVERH2027:
+Giá chờ mới: 44.207 - SL: 43.637 - TP: 45.803
+A/C sửa lệnh chờ theo các mức giá mới nhé ạ!`;
+    expect(reformatSignalMessage(old)).toBe(
+      `🔄 [CẬP NHẬT LỆNH CHỜ MUA] SILVERH2027
+
+🔸 Giá Buy Limit: 44.207
+🛑 Dừng lỗ: 43.637
+🎯 Chốt lời: 45.803
+
+📌 A/C vui lòng điều chỉnh lệnh Buy Limit, Dừng lỗ và Chốt lời theo các mức giá mới bên trên nhé ạ`,
+    );
+  });
+
+  it('tradingview filled without pnl', () => {
+    const old = `🔵 Mua SILVERH2027 [4] tại giá 44.207
+❌ Dừng lỗ: 43.637
+✅ TP1: 44.435
+✅ TP2: 45.119
+✅ TP3: 45.803
+Lúc 20:31:14`;
+    expect(reformatSignalMessage(old)).toBe(
+      `🔵 [LỆNH MUA ĐÃ KHỚP] SILVERH2027 [4]
+
+💰 Giá vào lệnh: 44.207
+❌ Dừng lỗ: 43.637
+
+🎯 TP1: 44.435
+🎯 TP2: 45.119
+🎯 TP3: 45.803
+
+🕒 Thời gian: 20:31:14`,
+    );
+  });
+
+  it('tradingview stop loss bare ticker', () => {
+    const old = `❌ SILVERH2027 [4] chạm dừng lỗ tại 43.637 (giá vào 44.207).
+Lỗ: -1 USD/Lot
+Lúc 21:34:14`;
+    expect(reformatSignalMessage(old)).toBe(
+      `⛔ [CHẠM DỪNG LỖ] SILVERH2027 [4]
+
+🛑 Giá dừng lỗ: 43.637
+💰 Giá vào lệnh: 44.207
+🔴 Lỗ: −1 USD/Lot
+
+🕒 Thời gian: 21:34:14
+
+💙 HCT tiếp tục theo dõi thị trường và chờ đợi cơ hội giao dịch tốt hơn. Mong A/C giữ vững kỷ luật giao dịch`,
+    );
+  });
+
   it('pending update with old prices on all lines', () => {
     const old = `🔸 [Chờ] Cập nhật lệnh chờ bán Bạc micro tháng 3 (SILH27).
 Giá chờ: 47.088 (cũ 47.083)

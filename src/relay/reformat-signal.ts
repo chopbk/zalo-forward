@@ -1,9 +1,13 @@
 /**
  * Đổi format tin tín hiệu hàng hóa (cũ → mới) khi khớp mẫu.
+ * Hỗ trợ HCT (tên + (CODE)) và TradingView (mã trần SILVERH2027).
  * Không khớp → trả về null (giữ nguyên tin gốc).
  */
 
 const MONTH_RE = /tháng\s+(\d{1,2})/i;
+
+/** Ticker TV / code HCT: SILVERH2027, ZLEF27, SIH27… */
+const TICKER_RE = '[A-Z][A-Z0-9]{2,31}';
 
 /** 1226.54 → 1,226.54 ; giữ số thập phân gốc; bỏ .00 thừa ở PnL riêng. */
 export function formatPrice(raw: string): string {
@@ -45,12 +49,38 @@ export function formatProductName(name: string, style: 'pending' | 'short'): str
   return upperVi(n.replace(MONTH_RE, (_m, d: string) => `T${d}`));
 }
 
+/** Hiển thị: "ĐẬU TƯƠNG T1 (ZSEF27)" hoặc "SILVERH2027" nếu product ≡ code. */
+export function formatInstrument(product: string, code: string): string {
+  const p = product.trim();
+  const c = code.trim().toUpperCase();
+  if (!p || p.toUpperCase() === c) return c;
+  return `${p} (${c})`;
+}
+
 function sideLabel(side: string): { muaBan: 'MUA' | 'BÁN'; limit: 'Buy Limit' | 'Sell Limit' } {
   const s = side.toLowerCase();
   if (s.startsWith('bán') || s.startsWith('ban') || s === 'sell') {
     return { muaBan: 'BÁN', limit: 'Sell Limit' };
   }
   return { muaBan: 'MUA', limit: 'Buy Limit' };
+}
+
+/**
+ * Parse "Khô đậu tương tháng 1 (ZMEF27)" hoặc ticker trần "SILVERH2027".
+ * Trả về product (display) + code.
+ */
+export function parseInstrumentTail(raw: string): { product: string; code: string } | null {
+  const s = raw.trim();
+  const withCode = s.match(new RegExp(`^(.+?)\\s+\\((${TICKER_RE})\\)$`, 'i'));
+  if (withCode) {
+    return { product: withCode[1]!.trim(), code: withCode[2]!.toUpperCase() };
+  }
+  const bare = s.match(new RegExp(`^(${TICKER_RE})$`, 'i'));
+  if (bare) {
+    const code = bare[1]!.toUpperCase();
+    return { product: code, code };
+  }
+  return null;
 }
 
 export function reformatSignalMessage(text: string): string | null {
@@ -70,21 +100,26 @@ export function reformatSignalMessage(text: string): string | null {
 function tryPendingNew(t: string): string | null {
   // Không dùng [🔹🔸] — surrogate pair trong character class sẽ match sai
   const m = t.match(
-    /^(?:🔹|🔸)\s*\[Chờ\]\s*(Mua|Bán)\s+(.+?)\s+\(([A-Z0-9]+)\)\s+tại giá\s+([\d.,]+)\s*\n+Dừng lỗ:\s*([\d.,]+)\s*[·•.]\s*Chốt lời:\s*([\d.,]+)\s*\n+([\s\S]+)$/i,
+    new RegExp(
+      `^(?:🔹|🔸)\\s*\\[Chờ\\]\\s*(Mua|Bán)\\s+(.+?)\\s+tại giá\\s+([\\d.,]+)\\s*\\n+Dừng lỗ:\\s*([\\d.,]+)\\s*[·•.]\\s*Chốt lời:\\s*([\\d.,]+)\\s*\\n+([\\s\\S]+)$`,
+      'i',
+    ),
   );
   if (!m) return null;
+  const inst = parseInstrumentTail(m[2]!);
+  if (!inst) return null;
   const side = sideLabel(m[1]!);
-  const product = formatProductName(m[2]!, 'pending');
-  const code = m[3]!;
-  const entry = formatPrice(m[4]!);
-  const sl = formatPrice(m[5]!);
-  const tp = formatPrice(m[6]!);
+  const product = formatProductName(inst.product, 'pending');
+  const code = inst.code;
+  const entry = formatPrice(m[3]!);
+  const sl = formatPrice(m[4]!);
+  const tp = formatPrice(m[5]!);
   const limitWord = side.limit;
   const waitLabel = side.muaBan === 'MUA' ? 'chờ mua' : 'chờ bán';
   const emoji = side.muaBan === 'MUA' ? '🟢' : '🔸';
 
   return [
-    `🔔 [CHỜ ${side.muaBan}] ${product} (${code})`,
+    `🔔 [CHỜ ${side.muaBan}] ${formatInstrument(product, code)}`,
     '',
     `${emoji} Giá ${waitLabel} (${limitWord}): ${entry}`,
     `🛑 Dừng lỗ: ${sl}`,
@@ -113,7 +148,7 @@ function formatPendingUpdate(opts: {
   const tpLine = tpOld ? `🎯 Chốt lời: ${tp} (Cũ: ${tpOld})` : `🎯 Chốt lời: ${tp}`;
 
   return [
-    `🔄 [CẬP NHẬT LỆNH CHỜ ${side.muaBan}] ${product} (${code})`,
+    `🔄 [CẬP NHẬT LỆNH CHỜ ${side.muaBan}] ${formatInstrument(product, code)}`,
     '',
     priceLine,
     slLine,
@@ -130,21 +165,25 @@ function tryPendingUpdate(t: string): string | null {
 
 /** Chi tiết nhiều dòng: Giá chờ / Dừng lỗ / Chốt lời (± cũ) */
 function tryPendingUpdateDetailed(t: string): string | null {
-  // Không dùng [🔹🔸] — surrogate pair trong character class match sai
   const m = t.match(
-    /^(?:🔹|🔸)\s*\[Chờ\]\s*Cập nhật lệnh chờ\s+(mua|bán)\s+(.+?)\s+\(([A-Z0-9]+)\)[:.]?\s*\n+Giá chờ:\s*([\d.,]+)(?:\s*\(cũ\s*([\d.,]+)\))?\s*\n+Dừng lỗ:\s*([\d.,]+)(?:\s*\(cũ\s*([\d.,]+)\))?\s*\n+Chốt lời:\s*([\d.,]+)(?:\s*\(cũ\s*([\d.,]+)\))?\s*\n+([\s\S]+)$/i,
+    new RegExp(
+      `^(?:🔹|🔸)\\s*\\[Chờ\\]\\s*Cập nhật lệnh chờ\\s+(mua|bán)\\s+(.+?)[:.]?\\s*\\n+Giá chờ:\\s*([\\d.,]+)(?:\\s*\\(cũ\\s*([\\d.,]+)\\))?\\s*\\n+Dừng lỗ:\\s*([\\d.,]+)(?:\\s*\\(cũ\\s*([\\d.,]+)\\))?\\s*\\n+Chốt lời:\\s*([\\d.,]+)(?:\\s*\\(cũ\\s*([\\d.,]+)\\))?\\s*\\n+([\\s\\S]+)$`,
+      'i',
+    ),
   );
   if (!m) return null;
+  const inst = parseInstrumentTail(m[2]!);
+  if (!inst) return null;
   return formatPendingUpdate({
     side: sideLabel(m[1]!),
-    product: formatProductName(m[2]!, 'short'),
-    code: m[3]!,
-    price: formatPrice(m[4]!),
-    priceOld: m[5] ? formatPrice(m[5]) : null,
-    sl: formatPrice(m[6]!),
-    slOld: m[7] ? formatPrice(m[7]) : null,
-    tp: formatPrice(m[8]!),
-    tpOld: m[9] ? formatPrice(m[9]) : null,
+    product: formatProductName(inst.product, 'short'),
+    code: inst.code,
+    price: formatPrice(m[3]!),
+    priceOld: m[4] ? formatPrice(m[4]) : null,
+    sl: formatPrice(m[5]!),
+    slOld: m[6] ? formatPrice(m[6]) : null,
+    tp: formatPrice(m[7]!),
+    tpOld: m[8] ? formatPrice(m[8]) : null,
   });
 }
 
@@ -154,53 +193,72 @@ function tryPendingUpdateDetailed(t: string): string | null {
  */
 function tryPendingUpdateCompact(t: string): string | null {
   const m = t.match(
-    /^(?:🔹|🔸)\s*\[Chờ\]\s*Cập nhật lệnh chờ\s+(mua|bán)\s+(.+?)\s+\(([A-Z0-9]+)\)[:.]?\s*\n+Giá chờ\s*mới:\s*([\d.,]+)\s*[-–—]\s*SL:\s*([\d.,]+)\s*[-–—]\s*TP:\s*([\d.,]+)\s*\n+([\s\S]+)$/i,
+    new RegExp(
+      `^(?:🔹|🔸)\\s*\\[Chờ\\]\\s*Cập nhật lệnh chờ\\s+(mua|bán)\\s+(.+?)[:.]?\\s*\\n+Giá chờ\\s*mới:\\s*([\\d.,]+)\\s*[-–—]\\s*SL:\\s*([\\d.,]+)\\s*[-–—]\\s*TP:\\s*([\\d.,]+)\\s*\\n+([\\s\\S]+)$`,
+      'i',
+    ),
   );
   if (!m) return null;
+  const inst = parseInstrumentTail(m[2]!);
+  if (!inst) return null;
   return formatPendingUpdate({
     side: sideLabel(m[1]!),
-    product: formatProductName(m[2]!, 'short'),
-    code: m[3]!,
-    price: formatPrice(m[4]!),
+    product: formatProductName(inst.product, 'short'),
+    code: inst.code,
+    price: formatPrice(m[3]!),
     priceOld: null,
-    sl: formatPrice(m[5]!),
+    sl: formatPrice(m[4]!),
     slOld: null,
-    tp: formatPrice(m[6]!),
+    tp: formatPrice(m[5]!),
     tpOld: null,
   });
 }
 
-/** 🔵 Mua ... [n] tại giá ... */
+/** 🔵 Mua ... [n] tại giá ... — HCT có PnL; TradingView có thể không */
 function tryFilled(t: string): string | null {
   const m = t.match(
-    /^🔵\s*(Mua|Bán)\s+(.+?)\s+\(([A-Z0-9]+)\)\s*\[(\d+)\]\s+tại giá\s+([\d.,]+)\s*\n+❌\s*Dừng lỗ:\s*([\d.,]+)\s*\(([+\-−][\d.,]+)\s*USD\/Lot\)\s*\n+((?:✅\s*TP\d+:\s*[\d.,]+\s*\([+\-−][\d.,]+\s*USD\/Lot\)\s*\n?)+)\s*Lúc\s+(\d{1,2}:\d{2}:\d{2})\s*$/i,
+    new RegExp(
+      `^🔵\\s*(Mua|Bán)\\s+(.+?)\\s*\\[(\\d+)\\]\\s+tại giá\\s+([\\d.,]+)\\s*\\n+❌\\s*Dừng lỗ:\\s*([\\d.,]+)(?:\\s*\\(([+\\-−][\\d.,]+)\\s*USD\\/Lot\\))?\\s*\\n+((?:✅\\s*TP\\d+:\\s*[\\d.,]+(?:\\s*\\([+\\-−][\\d.,]+\\s*USD\\/Lot\\))?\\s*\\n?)+)\\s*Lúc\\s+(\\d{1,2}:\\d{2}:\\d{2})\\s*$`,
+      'i',
+    ),
   );
   if (!m) return null;
+  const inst = parseInstrumentTail(m[2]!);
+  if (!inst) return null;
   const side = sideLabel(m[1]!);
-  const product = formatProductName(m[2]!, 'short');
-  const code = m[3]!;
-  const ticket = m[4]!;
-  const entry = formatPrice(m[5]!);
-  const sl = formatPrice(m[6]!);
-  const slPnl = formatPnl(m[7]!);
-  const tpBlock = m[8]!;
-  const time = m[9]!;
+  const product = formatProductName(inst.product, 'short');
+  const code = inst.code;
+  const ticket = m[3]!;
+  const entry = formatPrice(m[4]!);
+  const sl = formatPrice(m[5]!);
+  const slPnl = m[6] ? formatPnl(m[6]) : null;
+  const tpBlock = m[7]!;
+  const time = m[8]!;
 
   const tpLines: string[] = [];
-  const tpRe = /✅\s*TP(\d+):\s*([\d.,]+)\s*\(([+\-−][\d.,]+)\s*USD\/Lot\)/gi;
+  const tpRe =
+    /✅\s*TP(\d+):\s*([\d.,]+)(?:\s*\(([+\-−][\d.,]+)\s*USD\/Lot\))?/gi;
   let tm: RegExpExecArray | null;
   while ((tm = tpRe.exec(tpBlock))) {
-    tpLines.push(
-      `🎯 TP${tm[1]}: ${formatPrice(tm[2]!)} (${formatPnl(tm[3]!)} USD/Lot)`,
-    );
+    if (tm[3]) {
+      tpLines.push(
+        `🎯 TP${tm[1]}: ${formatPrice(tm[2]!)} (${formatPnl(tm[3])} USD/Lot)`,
+      );
+    } else {
+      tpLines.push(`🎯 TP${tm[1]}: ${formatPrice(tm[2]!)}`);
+    }
   }
   if (tpLines.length === 0) return null;
 
+  const slLine = slPnl
+    ? `❌ Dừng lỗ: ${sl} (${slPnl} USD/Lot)`
+    : `❌ Dừng lỗ: ${sl}`;
+
   return [
-    `🔵 [LỆNH ${side.muaBan} ĐÃ KHỚP] ${product} (${code}) [${ticket}]`,
+    `🔵 [LỆNH ${side.muaBan} ĐÃ KHỚP] ${formatInstrument(product, code)} [${ticket}]`,
     '',
     `💰 Giá vào lệnh: ${entry}`,
-    `❌ Dừng lỗ: ${sl} (${slPnl} USD/Lot)`,
+    slLine,
     '',
     ...tpLines,
     '',
@@ -211,21 +269,27 @@ function tryFilled(t: string): string | null {
 /** ✅ / ✅✅ / ✅✅✅ ... đạt TPn */
 function tryTakeProfit(t: string): string | null {
   const m = t.match(
-    /^(✅{1,3})\s+(.+?)\s+\(([A-Z0-9]+)\)\s*\[(\d+)\]\s+đạt\s+(TP[123])\s+tại\s+([\d.,]+)\s*\(giá vào\s+([\d.,]+)\)\.?\s*\n+Lãi:\s*([+\-−][\d.,]+)\s*USD\/Lot\s*\n+([\s\S]*?)Lúc\s+(\d{1,2}:\d{2}:\d{2})\s*$/i,
+    new RegExp(
+      `^(✅{1,3})\\s+(.+?)\\s*\\[(\\d+)\\]\\s+đạt\\s+(TP[123])\\s+tại\\s+([\\d.,]+)\\s*\\(giá vào\\s+([\\d.,]+)\\)\\.?\\s*\\n+Lãi:\\s*([+\\-−][\\d.,]+)\\s*USD\\/Lot\\s*\\n+([\\s\\S]*?)Lúc\\s+(\\d{1,2}:\\d{2}:\\d{2})\\s*$`,
+      'i',
+    ),
   );
   if (!m) return null;
-  const level = m[5]!.toUpperCase() as 'TP1' | 'TP2' | 'TP3';
-  const product = formatProductName(m[2]!, 'short');
-  const code = m[3]!;
-  const ticket = m[4]!;
-  const hit = formatPrice(m[6]!);
-  const entry = formatPrice(m[7]!);
-  const pnl = formatPnl(m[8]!);
-  const time = m[10]!;
+  const inst = parseInstrumentTail(m[2]!);
+  if (!inst) return null;
+  const level = m[4]!.toUpperCase() as 'TP1' | 'TP2' | 'TP3';
+  const product = formatProductName(inst.product, 'short');
+  const code = inst.code;
+  const ticket = m[3]!;
+  const hit = formatPrice(m[5]!);
+  const entry = formatPrice(m[6]!);
+  const pnl = formatPnl(m[7]!);
+  const time = m[9]!;
+  const label = formatInstrument(product, code);
 
   if (level === 'TP1') {
     return [
-      `🎯 [CHỐT LỜI TP1] ${product} (${code}) [${ticket}]`,
+      `🎯 [CHỐT LỜI TP1] ${label} [${ticket}]`,
       '',
       `✅ Giá khớp TP1: ${hit}`,
       `💰 Giá vào lệnh: ${entry}`,
@@ -238,7 +302,7 @@ function tryTakeProfit(t: string): string | null {
   }
   if (level === 'TP2') {
     return [
-      `🎯🎯 [CHỐT LỜI TP2] ${product} (${code}) [${ticket}]`,
+      `🎯🎯 [CHỐT LỜI TP2] ${label} [${ticket}]`,
       '',
       `✅ Giá khớp TP2: ${hit}`,
       `💰 Giá vào lệnh: ${entry}`,
@@ -250,7 +314,7 @@ function tryTakeProfit(t: string): string | null {
     ].join('\n');
   }
   return [
-    `🏆🏆🏆 [HOÀN THÀNH TP3] ${product} (${code}) [${ticket}]`,
+    `🏆🏆🏆 [HOÀN THÀNH TP3] ${label} [${ticket}]`,
     '',
     `✅ Giá khớp TP3: ${hit}`,
     `💰 Giá vào lệnh: ${entry}`,
@@ -265,27 +329,27 @@ function tryTakeProfit(t: string): string | null {
 }
 
 /**
- * STP chi tiết:
- * ❌ Đậu tương tháng 1 (ZSEF27) [1] chạm dừng lỗ tại 1223.26 (giá vào 1229.50).
- * Lỗ: -312.00 USD/Lot
- * Lúc 14:05:48
- *
- * STP ngắn: ⛔ ... chạm dừng lỗ. ...
+ * STP chi tiết / ngắn — HCT có (CODE); TradingView mã trần.
  */
 function tryStopLoss(t: string): string | null {
   const detailed = t.match(
-    /^(?:❌|⛔)\s+(.+?)\s+\(([A-Z0-9]+)\)\s*\[(\d+)\]\s+chạm dừng lỗ\s+tại\s+([\d.,]+)\s*\(giá vào\s+([\d.,]+)\)\.?\s*\n+Lỗ:\s*([+\-−][\d.,]+)\s*USD\/Lot\s*\n+Lúc\s+(\d{1,2}:\d{2}:\d{2})\s*$/i,
+    new RegExp(
+      `^(?:❌|⛔)\\s+(.+?)\\s*\\[(\\d+)\\]\\s+chạm dừng lỗ\\s+tại\\s+([\\d.,]+)\\s*\\(giá vào\\s+([\\d.,]+)\\)\\.?\\s*\\n+Lỗ:\\s*([+\\-−][\\d.,]+)\\s*USD\\/Lot\\s*\\n+Lúc\\s+(\\d{1,2}:\\d{2}:\\d{2})\\s*$`,
+      'i',
+    ),
   );
   if (detailed) {
-    const product = formatProductName(detailed[1]!, 'short');
-    const code = detailed[2]!;
-    const ticket = detailed[3]!;
-    const sl = formatPrice(detailed[4]!);
-    const entry = formatPrice(detailed[5]!);
-    const loss = formatPnl(detailed[6]!);
-    const time = detailed[7]!;
+    const inst = parseInstrumentTail(detailed[1]!);
+    if (!inst) return null;
+    const product = formatProductName(inst.product, 'short');
+    const code = inst.code;
+    const ticket = detailed[2]!;
+    const sl = formatPrice(detailed[3]!);
+    const entry = formatPrice(detailed[4]!);
+    const loss = formatPnl(detailed[5]!);
+    const time = detailed[6]!;
     return [
-      `⛔ [CHẠM DỪNG LỖ] ${product} (${code}) [${ticket}]`,
+      `⛔ [CHẠM DỪNG LỖ] ${formatInstrument(product, code)} [${ticket}]`,
       '',
       `🛑 Giá dừng lỗ: ${sl}`,
       `💰 Giá vào lệnh: ${entry}`,
@@ -298,15 +362,20 @@ function tryStopLoss(t: string): string | null {
   }
 
   const simple = t.match(
-    /^(?:⛔|❌)\s+(.+?)\s+\(([A-Z0-9]+)\)\s*\[(\d+)\]\s+chạm dừng lỗ\.?\s*(.*)$/is,
+    new RegExp(
+      `^(?:⛔|❌)\\s+(.+?)\\s*\\[(\\d+)\\]\\s+chạm dừng lỗ\\.?\\s*(.*)$`,
+      'is',
+    ),
   );
   if (!simple) return null;
-  const product = formatProductName(simple[1]!, 'short');
-  const code = simple[2]!;
-  const ticket = simple[3]!;
+  const inst = parseInstrumentTail(simple[1]!);
+  if (!inst) return null;
+  const product = formatProductName(inst.product, 'short');
+  const code = inst.code;
+  const ticket = simple[2]!;
 
   return [
-    `⛔ [CHẠM DỪNG LỖ] ${product} (${code}) [${ticket}]`,
+    `⛔ [CHẠM DỪNG LỖ] ${formatInstrument(product, code)} [${ticket}]`,
     '',
     `🛑 Lệnh đã chạm mức Stop Loss.`,
     `📌 Vị thế được đóng theo mức dừng lỗ.`,
