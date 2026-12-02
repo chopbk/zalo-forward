@@ -13,11 +13,14 @@ import {
 } from '../db/tenants.js';
 import { listRules } from '../db/rules.js';
 import { countPendingJobs } from '../db/jobs.js';
+import { getTenantTelegram } from '../db/tenant-telegram.js';
+import { listTopicsByTenant } from '../db/telegram-topics.js';
 import { sessionManager } from '../personal/manager.js';
 import type { ZaloBotControl } from './adapter.js';
 import { ADMIN_HELP } from './help.js';
 
-function resolveTenantRef(ref: string, pendingOnly = false): Tenant | null {
+/** Resolve tenant theo id số hoặc zalo bot user id. */
+export function resolveTenantRef(ref: string, pendingOnly = false): Tenant | null {
   const list = pendingOnly ? listTenants('pending') : listTenants();
   const asNum = Number(ref);
   if (Number.isFinite(asNum) && asNum >= 1 && asNum <= list.length && String(asNum) === ref) {
@@ -46,8 +49,33 @@ export async function handleAdminCommand(
 
   switch (cmd) {
     case '/adminhelp':
+    case '/as':
+    case '/sudo': {
+      if (cmd === '/as' || cmd === '/sudo') {
+        await bot.sendText(
+          zaloUserId,
+          [
+            'Thao tác thay user:',
+            '/as <tenant_id> <lệnh…>',
+            '',
+            'Ví dụ:',
+            '/as 3 /tgbind -100…',
+            '/as 3 /tgadmins 111222',
+            '/as 3 /status',
+            '/as 3 /login',
+            '',
+            'Tắt tắt TG:',
+            '/tgbind 3 -100…',
+            '/tgadmins 3 111,222',
+            '/tgunbind 3',
+            '/tgstatus 3',
+          ].join('\n'),
+        );
+        return true;
+      }
       await bot.sendText(zaloUserId, ADMIN_HELP);
       return true;
+    }
 
     case '/admins': {
       const dbAdmins = listAdmins();
@@ -200,6 +228,8 @@ export async function handleAdminCommand(
       const s = getSession(t.id);
       const rules = listRules(t.id);
       const pendingJobs = countPendingJobs(t.id);
+      const tg = getTenantTelegram(t.id);
+      const topics = listTopicsByTenant(t.id);
       await bot.sendText(
         zaloUserId,
         [
@@ -213,6 +243,12 @@ export async function handleAdminCommand(
           `rules: ${rules.length}`,
           `pending jobs: ${pendingJobs}`,
           `listener: ${sessionManager.isRunning(t.id) ? 'running' : 'stopped'}`,
+          `TG forum: ${tg?.forumGroupId ?? '(chưa /tgbind)'}`,
+          `TG admins: ${tg?.adminIds.join(', ') || '(trống)'}`,
+          `TG topics: ${topics.length}`,
+          '',
+          `Proxy: /as ${t.id} /tgbind <forum_id>`,
+          `       /tgbind ${t.id} <forum_id>`,
         ].join('\n'),
       );
       return true;

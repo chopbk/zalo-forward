@@ -42,6 +42,28 @@ Khi user gõ `/start`, admin nhận thông báo.
 5. `/rules` — xem; `/rules off 1` tắt; `/rules del 1` xóa
 6. `/pause` / `/resume` — tạm dừng / bật lại
 
+## Admin thao tác thay user
+
+Admin (sau `/iamadmin`) chạy lệnh hộ tenant khác:
+
+```
+/as 3 /tgbind -100xxxxxxxxxx
+/as 3 /tgadmins <telegram_user_id>
+/as 3 /status
+/as 3 /login
+```
+
+Tắt tắt cho lệnh TG:
+
+```
+/tgbind 3 -100xxxxxxxxxx
+/tgadmins 3 <tg_id>
+/tgstatus 3
+/tgunbind 3
+```
+
+Reply / QR vẫn về chat admin. Xem `/adminhelp` hoặc `/as`.
+
 ## Telegram topic bridge (1 tenant = 1 forum)
 
 1. Server: `TELEGRAM_BOT_TOKEN` (+ tuỳ chọn `TELEGRAM_ADMIN_IDS` super-admin)

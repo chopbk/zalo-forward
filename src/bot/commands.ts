@@ -11,6 +11,7 @@ import {
   getSession,
   setRelayEnabled,
   upsertSession,
+  type Tenant,
 } from '../db/tenants.js';
 import {
   addKeywords,
@@ -39,7 +40,7 @@ import {
 } from '../telegram/resolve-targets.js';
 import { isTelegramDest } from '../telegram/dest.js';
 import type { ZaloBotControl, BotInbound } from './adapter.js';
-import { handleAdminCommand } from './admin.js';
+import { handleAdminCommand, resolveTenantRef } from './admin.js';
 import {
   clearConversation,
   getConversation,
@@ -101,10 +102,129 @@ export function wireBotCommands(bot: ZaloBotControl): void {
   });
 }
 
+/** Lệnh không cho chạy qua /as (đăng ký / claim admin…). */
+const AS_BLOCKED = new Set([
+  '/start',
+  '/register',
+  '/iamadmin',
+  '/adminpass',
+  '/whoami',
+  '/myid',
+  '/approve',
+  '/reject',
+  '/pending',
+  '/users',
+  '/suspend',
+  '/unsuspend',
+  '/admins',
+  '/revokeadmin',
+  '/adminhelp',
+  '/as',
+  '/sudo',
+]);
+
+/**
+ * Admin tắt tắt: `/tgbind 3 -100…` → tenant #3 + lệnh `/tgbind -100…`.
+ * Chỉ áp dụng lệnh tg* có arg đầu là tenant id (không phải forum -100…).
+ */
+function tryParseAdminTenantArg(
+  text: string,
+): { tenant: Tenant; commandText: string } | null {
+  const m = text.match(
+    /^\/(tgbind|tgadmins|tgunbind|tgstatus)(?:@\w+)?(?:\s+(\S+)(?:\s+([\s\S]+))?)?$/i,
+  );
+  if (!m) return null;
+  const cmd = m[1]!.toLowerCase();
+  const arg1 = m[2];
+  const rest = (m[3] ?? '').trim();
+  if (!arg1) return null;
+
+  // Forum id luôn -100… hoặc số dài — tenant id thường nhỏ
+  if (cmd === 'tgbind') {
+    if (/^-100/.test(arg1) || (arg1.length > 12 && /^-?\d+$/.test(arg1))) {
+      return null; // arg1 là forum id của chính admin
+    }
+    if (!rest) return null;
+    const tenant = resolveTenantRef(arg1);
+    if (!tenant) return null;
+    return { tenant, commandText: `/tgbind ${rest}` };
+  }
+
+  if (cmd === 'tgadmins') {
+    // /tgadmins 3 111,222  hoặc /tgadmins 111,222 (của mình)
+    if (!rest) return null;
+    const tenant = resolveTenantRef(arg1);
+    if (!tenant) return null;
+    // Nếu arg1 trông như list telegram ids (có dấu phẩy) → không phải tenant
+    if (arg1.includes(',')) return null;
+    return { tenant, commandText: `/tgadmins ${rest}` };
+  }
+
+  if (cmd === 'tgunbind' || cmd === 'tgstatus') {
+    // /tgunbind 3 · /tgstatus 3 — không còn arg
+    if (rest) return null;
+    const tenant = resolveTenantRef(arg1);
+    if (!tenant) return null;
+    return { tenant, commandText: `/${cmd}` };
+  }
+
+  return null;
+}
+
 async function handleInbound(bot: ZaloBotControl, msg: BotInbound): Promise<void> {
-  const text = msg.text.trim();
+  let text = msg.text.trim();
   const zaloUserId = msg.zaloUserId;
-  const lower = text.toLowerCase();
+  let lower = text.toLowerCase();
+  /** Admin đang thao tác thay tenant khác — reply vẫn về chat admin. */
+  let proxyTenant: Tenant | null = null;
+
+  // /as <tenant> <lệnh> — admin chạy lệnh như user đó
+  if (isAdmin(zaloUserId)) {
+    const asMatch = text.match(/^\/(?:as|sudo)\s+(\S+)\s+([\s\S]+)$/i);
+    if (asMatch) {
+      const ref = asMatch[1]!;
+      let rest = asMatch[2]!.trim();
+      if (!rest.startsWith('/')) rest = `/${rest}`;
+      const cmdName = (rest.split(/\s+/)[0] ?? '').toLowerCase();
+      if (AS_BLOCKED.has(cmdName)) {
+        await bot.sendText(
+          zaloUserId,
+          `Không dùng ${cmdName} qua /as.\n` +
+            'Ví dụ: /as 3 /tgbind -100… · /as 3 /status · /as 3 /login',
+        );
+        return;
+      }
+      const target = resolveTenantRef(ref);
+      if (!target) {
+        await bot.sendText(
+          zaloUserId,
+          `Không tìm thấy tenant «${ref}». Xem /users`,
+        );
+        return;
+      }
+      if (target.status === 'suspended') {
+        await bot.sendText(
+          zaloUserId,
+          `#${target.id} đang suspended — /unsuspend ${target.id} rồi thử lại.`,
+        );
+        return;
+      }
+      if (target.status !== 'approved') {
+        await bot.sendText(
+          zaloUserId,
+          `#${target.id} status=${target.status} — cần approved ( /approve ${target.id} ).`,
+        );
+        return;
+      }
+      proxyTenant = target;
+      text = rest;
+      lower = text.toLowerCase();
+      await bot.sendText(
+        zaloUserId,
+        `→ #${target.id} ${target.displayName ?? ''} — \`${text}\``,
+      );
+    }
+  }
 
   // Ai cũng xem được id của mình
   if (text === '/whoami' || text === '/myid') {
@@ -219,7 +339,8 @@ async function handleInbound(bot: ZaloBotControl, msg: BotInbound): Promise<void
   }
 
   if (text === '/status') {
-    const tenant = findTenantByBotUserId(zaloUserId);
+    const tenant =
+      proxyTenant ?? findTenantByBotUserId(zaloUserId);
     if (!tenant) {
       await bot.sendText(zaloUserId, 'Chưa đăng ký. Gõ /start');
       return;
@@ -231,6 +352,7 @@ async function handleInbound(bot: ZaloBotControl, msg: BotInbound): Promise<void
     await bot.sendText(
       zaloUserId,
       [
+        proxyTenant ? `(admin thay #${tenant.id})` : null,
         `ID: #${tenant.id}`,
         `Trạng thái: ${tenant.status}`,
         `Relay: ${tenant.relayEnabled ? 'ON' : 'OFF'}`,
@@ -250,7 +372,14 @@ async function handleInbound(bot: ZaloBotControl, msg: BotInbound): Promise<void
   }
 
   // --- commands requiring approved ---
-  const gate = requireApproved(zaloUserId);
+  const gate = proxyTenant
+    ? proxyTenant.status === 'approved'
+      ? ({ ok: true as const, tenant: proxyTenant })
+      : ({
+          ok: false as const,
+          reason: `#${proxyTenant.id} status=${proxyTenant.status}`,
+        })
+    : requireApproved(zaloUserId);
   if (
     text === '/login' ||
     text === '/stop' ||
@@ -268,9 +397,11 @@ async function handleInbound(bot: ZaloBotControl, msg: BotInbound): Promise<void
     text === '/addtg' ||
     text.startsWith('/addtg ') ||
     text === '/tgstatus' ||
+    text.startsWith('/tgstatus ') ||
     text === '/tgbind' ||
     text.startsWith('/tgbind ') ||
     text === '/tgunbind' ||
+    text.startsWith('/tgunbind ') ||
     text === '/tgadmins' ||
     text.startsWith('/tgadmins ') ||
     text === '/rules' ||
@@ -293,7 +424,29 @@ async function handleInbound(bot: ZaloBotControl, msg: BotInbound): Promise<void
   }
 
   if (!gate.ok) return;
-  const tenant = gate.tenant;
+  let tenant = gate.tenant;
+
+  // Admin tắt tắt: /tgbind 3 -100… · /tgadmins 3 id · /tgunbind 3 · /tgstatus 3
+  // (khi không đi qua /as)
+  if (isAdmin(zaloUserId) && !proxyTenant) {
+    const tgProxy = tryParseAdminTenantArg(text);
+    if (tgProxy) {
+      if (tgProxy.tenant.status !== 'approved') {
+        await bot.sendText(
+          zaloUserId,
+          `#${tgProxy.tenant.id} status=${tgProxy.tenant.status} — cần approved.`,
+        );
+        return;
+      }
+      tenant = tgProxy.tenant;
+      text = tgProxy.commandText;
+      lower = text.toLowerCase();
+      await bot.sendText(
+        zaloUserId,
+        `→ #${tenant.id} ${tenant.displayName ?? ''} — \`${text}\``,
+      );
+    }
+  }
 
   if (text === '/stop') {
     const stopped = stopQrLogin(tenant.id);

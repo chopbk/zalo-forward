@@ -78,4 +78,17 @@ export const ADMIN_HELP = `Lệnh admin:
 /tenant <id> — chi tiết
 /admins — danh sách admin (DB)
 /revokeadmin <zalo_user_id> — gỡ admin DB
+
+Thao tác thay user (proxy):
+/as <tenant_id> <lệnh…>
+  vd. /as 3 /tgbind -100…
+  vd. /as 3 /tgadmins 111,222
+  vd. /as 3 /status
+  vd. /as 3 /login   (QR gửi về chat admin)
+Hoặc tắt tắt:
+/tgbind <tenant_id> <forum_id>
+/tgadmins <tenant_id> <id1,id2>
+/tgunbind <tenant_id>
+/tgstatus <tenant_id>
+
 /adminhelp — trợ giúp admin`;
