@@ -1,3 +1,4 @@
+import { getEnv } from '../config/env.js';
 import logger from '../config/logger.js';
 import {
   listEnabledRulesForSource,
@@ -281,7 +282,7 @@ function buildSignalStore(
   return undefined;
 }
 
-/** Copy nội dung gốc; nếu khớp mẫu tín hiệu cũ → đổi sang format mới. */
+/** Copy nội dung gốc; nếu bật REFORMAT_SIGNALS và khớp mẫu → đổi sang format mới. */
 function formatForwardBody(msg: NormalizedGroupMessage): {
   text: string;
   styles: ForwardStyle[];
@@ -289,14 +290,16 @@ function formatForwardBody(msg: NormalizedGroupMessage): {
   reformatted: boolean;
 } {
   const original = msg.text ?? '';
-  const reformatted = reformatSignalMessage(original);
-  if (reformatted) {
-    return {
-      text: reformatted,
-      styles: [],
-      mentions: undefined,
-      reformatted: true,
-    };
+  if (getEnv().REFORMAT_SIGNALS) {
+    const reformatted = reformatSignalMessage(original);
+    if (reformatted) {
+      return {
+        text: reformatted,
+        styles: [],
+        mentions: undefined,
+        reformatted: true,
+      };
+    }
   }
   const styles = clipStylesToText(msg.styles ?? [], original);
   const mentions = msg.mentions ?? [];

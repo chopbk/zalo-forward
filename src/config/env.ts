@@ -61,6 +61,15 @@ const baseSchema = z.object({
   TELEGRAM_FORUM_GROUP_ID: z.string().optional().default(''),
   /** Super-admin Telegram toàn cục (tuỳ chọn). Tenant còn có admin_ids riêng qua /tgadmins. */
   TELEGRAM_ADMIN_IDS: z.string().optional().default(''),
+  /**
+   * Đổi format tin tín hiệu (HCT/TV) khi forward.
+   * false = giữ nguyên tin gốc. Bật lại: REFORMAT_SIGNALS=true
+   */
+  REFORMAT_SIGNALS: z
+    .string()
+    .optional()
+    .default('false')
+    .transform((v) => !['0', 'false', 'no', 'off'].includes(v.trim().toLowerCase())),
 });
 
 export type Env = z.infer<typeof baseSchema> & {
