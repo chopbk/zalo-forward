@@ -17,6 +17,26 @@ export type BotInbound = {
 
 type InboundHandler = (msg: BotInbound) => void | Promise<void>;
 
+/** Zalo Bot Platform: text ≤ 2000 ký tự / tin. */
+export const ZALO_BOT_TEXT_LIMIT = 2000;
+const ZALO_BOT_SAFE_LIMIT = 1900;
+
+/** Cắt text dài thành nhiều phần, ưu tiên ngắt theo dòng. */
+export function splitBotText(text: string, maxLen = ZALO_BOT_SAFE_LIMIT): string[] {
+  const raw = text ?? '';
+  if (raw.length <= maxLen) return raw.length ? [raw] : [];
+  const parts: string[] = [];
+  let rest = raw;
+  while (rest.length > maxLen) {
+    let cut = rest.lastIndexOf('\n', maxLen);
+    if (cut < Math.floor(maxLen * 0.4)) cut = maxLen;
+    parts.push(rest.slice(0, cut).trimEnd());
+    rest = rest.slice(cut).replace(/^\n+/, '');
+  }
+  if (rest.trim().length) parts.push(rest);
+  return parts;
+}
+
 /**
  * Zalo Bot Platform control-plane adapter.
  * Docs: https://docs.zaloplatforms.com/docs/BOT/create_bot
@@ -177,21 +197,25 @@ export class ZaloBotControl {
   }
 
   sendText(userId: string, text: string): Promise<void> {
+    const chunks = splitBotText(text);
+    if (chunks.length === 0) return Promise.resolve();
     return this.queue.enqueue(async () => {
-      const res = await fetch(`${this.apiBase}/sendMessage`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chat_id: userId, text }),
-      });
-      const json = (await res.json()) as {
-        ok?: boolean;
-        description?: string;
-        error_code?: number;
-      };
-      if (!res.ok || json.ok === false) {
-        throw new Error(
-          `sendMessage failed: ${json.description ?? res.statusText} (${json.error_code ?? res.status})`,
-        );
+      for (const chunk of chunks) {
+        const res = await fetch(`${this.apiBase}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chat_id: userId, text: chunk }),
+        });
+        const json = (await res.json()) as {
+          ok?: boolean;
+          description?: string;
+          error_code?: number;
+        };
+        if (!res.ok || json.ok === false) {
+          throw new Error(
+            `sendMessage failed: ${json.description ?? res.statusText} (${json.error_code ?? res.status})`,
+          );
+        }
       }
     });
   }

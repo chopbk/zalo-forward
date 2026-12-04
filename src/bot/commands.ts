@@ -698,10 +698,8 @@ async function handleInbound(bot: ZaloBotControl, msg: BotInbound): Promise<void
         lines.push('', 'Group: /zalogroups · tất cả: /zalochats');
       }
 
-      const chunkSize = 30;
-      for (let i = 0; i < lines.length; i += chunkSize) {
-        await bot.sendText(zaloUserId, lines.slice(i, i + chunkSize).join('\n'));
-      }
+      // sendText tự cắt ≤2000 ký tự — gửi 1 lần (hoặc nhiều chunk nội bộ)
+      await bot.sendText(zaloUserId, lines.join('\n'));
     } catch (err) {
       await bot.sendText(
         zaloUserId,
