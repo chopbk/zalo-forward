@@ -15,11 +15,12 @@ export const ADDRULE_USAGE =
   `/addrule <id_nguồn> tg all\n` +
   `/addrule <id_nguồn> tg,9045222 all\n` +
   `Hoặc: /addtg <id_nguồn> all\n\n` +
-  `Cùng nguồn → tự sửa luật cũ (không tạo trùng).\n` +
+  `Cùng nguồn + cùng dest Zalo → sửa luật đó.\n` +
+  `Cùng nguồn, dest khác → tạo luật mới (A→B và A→C song song).\n` +
   `Hoặc: /rules set <id_luật> <id_đích,...> all\n\n` +
   `Ví dụ:\n` +
-  `/addrule 9045111 9045222 all\n` +
-  `/addrule 9045111 9045222,9045333 all\n\n` +
+  `/addrule 9045111 9045222 keywords ngô,đậu\n` +
+  `/addrule 9045111 9045333 keywords bạch kim,bạc\n\n` +
   `Lấy id: /groups · xem luật: /rules`;
 
 export const RULES_SET_USAGE =

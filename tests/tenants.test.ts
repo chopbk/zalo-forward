@@ -98,35 +98,53 @@ describe('rules + dedup', () => {
     expect(claimProcessedMessage(1, 'm1')).toBe(false);
   });
 
-  it('upserts by source instead of duplicating', () => {
+  it('upserts same source+zalo dest; keeps sibling rules', () => {
     const { tenant } = createOrGetPending('u5', 'User');
     setTenantStatus(tenant.id, 'approved');
     const first = upsertRuleBySource({
       tenantId: tenant.id,
       sourceGroupId: 'A',
       targets: ['B'],
-      filterMode: 'all',
+      filterMode: 'keywords',
+      keywords: ['ngô', 'đậu'],
     });
     expect(first.created).toBe(true);
-    createRule({
+
+    const sibling = upsertRuleBySource({
       tenantId: tenant.id,
       sourceGroupId: 'A',
-      targets: ['X'],
-      filterMode: 'all',
+      targets: ['C'],
+      filterMode: 'keywords',
+      keywords: ['bạch kim', 'bạc'],
     });
+    expect(sibling.created).toBe(true);
+    expect(sibling.rule.id).not.toBe(first.rule.id);
     expect(listRulesForSource(tenant.id, 'A')).toHaveLength(2);
 
     const second = upsertRuleBySource({
       tenantId: tenant.id,
       sourceGroupId: 'A',
-      targets: ['B', 'C'],
-      filterMode: 'all',
+      targets: ['B'],
+      filterMode: 'keywords',
+      keywords: ['ngô', 'đậu', 'lúa'],
     });
     expect(second.created).toBe(false);
     expect(second.rule.id).toBe(first.rule.id);
-    expect(second.rule.targets).toEqual(['B', 'C']);
-    expect(second.removedIds.length).toBeGreaterThan(0);
-    expect(listRulesForSource(tenant.id, 'A')).toHaveLength(1);
+    expect(second.rule.targets).toEqual(['B']);
+    expect(second.rule.keywords).toEqual(
+      expect.arrayContaining(['ngô', 'đậu', 'lúa']),
+    );
+    expect(second.removedIds).toEqual([]);
+    expect(listRulesForSource(tenant.id, 'A')).toHaveLength(2);
+
+    const multiDest = upsertRuleBySource({
+      tenantId: tenant.id,
+      sourceGroupId: 'A',
+      targets: ['B', 'D'],
+      filterMode: 'all',
+    });
+    expect(multiDest.created).toBe(true);
+    expect(listRulesForSource(tenant.id, 'A')).toHaveLength(3);
   });
 
   it('reuses deleted rule id', () => {

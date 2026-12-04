@@ -65,8 +65,10 @@ Sau khi tạo:
 /rules off 3 | /rules on 3 | /rules del 3
 
 Mẹo:
-• Cùng nguồn A, muốn thêm đích C: /addrule A B,C all
-• /addtg giữ đích Zalo cũ, chỉ thêm topic
+• 1 nguồn → nhiều đích khác rule: /addrule A B keywords ngô,đậu rồi /addrule A C keywords bạc
+• Cùng nguồn + cùng dest B → /addrule lại sẽ sửa luật A→B (không tạo trùng)
+• Nhiều đích cùng 1 rule: /addrule A B,C all
+• /addtg thêm topic tg riêng (không đụng luật A→B / A→C)
 • Tránh A→B và B→A (vòng lặp; bot cảnh báo)`;
 
 export const ADMIN_HELP = `Lệnh admin:

@@ -51,6 +51,32 @@ describe('resolveDestinations', () => {
     expect(resolveDestinations(rules, 'A', 'xin chào')).toHaveLength(0);
     expect(resolveDestinations(rules, 'A', 'flash sale')).toHaveLength(1);
   });
+
+  it('same source different dests with different keywords', () => {
+    const rules = [
+      makeRule({
+        id: 1,
+        sourceGroupId: 'A',
+        targets: ['B'],
+        filterMode: 'keywords',
+        keywords: ['ngô', 'đậu'],
+      }),
+      makeRule({
+        id: 2,
+        sourceGroupId: 'A',
+        targets: ['C'],
+        filterMode: 'keywords',
+        keywords: ['bạch kim', 'bạc'],
+      }),
+    ];
+    expect(resolveDestinations(rules, 'A', 'mua ngô kỳ hạn')).toEqual([
+      expect.objectContaining({ rule: expect.objectContaining({ id: 1 }), destGroupIds: ['B'] }),
+    ]);
+    expect(resolveDestinations(rules, 'A', 'bạch kim tăng')).toEqual([
+      expect.objectContaining({ rule: expect.objectContaining({ id: 2 }), destGroupIds: ['C'] }),
+    ]);
+    expect(resolveDestinations(rules, 'A', 'không khớp')).toHaveLength(0);
+  });
 });
 
 describe('detectSimpleCycles', () => {

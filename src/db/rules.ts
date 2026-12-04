@@ -1,5 +1,13 @@
 import { getDb, type FilterMode, type ForwardRuleRow } from './client.js';
 import { parseSignalMeta } from '../relay/signal-meta.js';
+import { isTelegramDest } from '../telegram/dest.js';
+
+/** Dest Zalo (bỏ tg:#), sort — dùng để nhận diện cùng luật khi upsert. */
+export function zaloDestKey(targets: string[]): string {
+  return [...new Set(targets.filter((t) => !isTelegramDest(t)))]
+    .sort()
+    .join('\0');
+}
 
 export type ForwardRule = {
   id: number;
@@ -216,8 +224,10 @@ export function listRulesForSource(
 }
 
 /**
- * Cùng nguồn → sửa luật cũ (id nhỏ nhất). Luật trùng nguồn còn lại bị xóa.
- * Chưa có → tạo mới.
+ * Upsert theo cặp (nguồn + tập đích Zalo).
+ * - Cùng nguồn + cùng dest Zalo (bỏ qua tg:#) → cập nhật luật đó (filter/keywords/targets).
+ * - Cùng nguồn nhưng dest Zalo khác → tạo luật mới (không xóa luật anh em).
+ * Cho phép A→B keywords "ngô" và A→C keywords "bạc" song song.
  */
 export function upsertRuleBySource(input: {
   tenantId: number;
@@ -228,19 +238,15 @@ export function upsertRuleBySource(input: {
   includeUpdates?: boolean;
 }): { rule: ForwardRule; created: boolean; removedIds: number[] } {
   const existing = listRulesForSource(input.tenantId, input.sourceGroupId);
-  if (existing.length === 0) {
+  const wantKey = zaloDestKey(input.targets);
+  const keep = existing.find((r) => zaloDestKey(r.targets) === wantKey);
+
+  if (!keep) {
     return {
       rule: createRule(input),
       created: true,
       removedIds: [],
     };
-  }
-
-  const keep = existing[0]!;
-  const removedIds: number[] = [];
-  for (const extra of existing.slice(1)) {
-    deleteRule(extra.id);
-    removedIds.push(extra.id);
   }
 
   const updated = updateRule(keep.id, {
@@ -270,7 +276,7 @@ export function upsertRuleBySource(input: {
   return {
     rule: getRule(keep.id)!,
     created: false,
-    removedIds,
+    removedIds: [],
   };
 }
 

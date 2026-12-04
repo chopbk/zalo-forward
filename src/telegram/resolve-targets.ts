@@ -69,12 +69,22 @@ export async function upsertRuleWithTelegram(input: {
   mergeExistingZalo?: boolean;
 }): Promise<{ rule: ForwardRule; created: boolean; removedIds: number[]; tgDest?: string }> {
   const existing = listRulesForSource(input.tenantId, input.sourceGroupId);
-  const existingTargets = existing[0]?.targets ?? [];
-  const existingZalo = existingTargets.filter((t) => !isTelegramDest(t));
 
-  const zaloTargets = input.mergeExistingZalo
-    ? [...new Set([...existingZalo, ...input.zaloTargets])]
-    : input.zaloTargets;
+  let zaloTargets: string[];
+  if (input.mergeExistingZalo) {
+    if (input.zaloTargets.length > 0) {
+      zaloTargets = [...new Set(input.zaloTargets)];
+    } else {
+      // /addtg chỉ thêm tg: cập nhật luật đã có tg (hoặc chỉ-tg), không lấy dest Zalo từ luật khác
+      // → A→B / A→C keywords vẫn độc lập; /addtg tạo thêm A→tg.
+      const withTg = existing.find((r) => r.targets.some((t) => isTelegramDest(t)));
+      zaloTargets = withTg
+        ? withTg.targets.filter((t) => !isTelegramDest(t))
+        : [];
+    }
+  } else {
+    zaloTargets = input.zaloTargets;
+  }
 
   const targets = await resolveTargetsWithTelegram({
     tenantId: input.tenantId,

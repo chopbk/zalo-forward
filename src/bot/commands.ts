@@ -950,7 +950,7 @@ async function handleInbound(bot: ZaloBotControl, msg: BotInbound): Promise<void
         `Lọc: ${rule.filterMode}` +
         (rule.filterMode === 'keywords' ? ` [${rule.keywords.join(', ')}]` : '');
       if (removedIds.length > 0) {
-        msg += `\nĐã xóa luật trùng nguồn: ${removedIds.map((id) => `#${id}`).join(', ')}`;
+        msg += `\nĐã gỡ luật cũ: ${removedIds.map((id) => `#${id}`).join(', ')}`;
       }
       if (cycles.length) msg += `\n⚠️ Cảnh báo vòng lặp: ${cycles.join('; ')}`;
       await bot.sendText(zaloUserId, msg);
