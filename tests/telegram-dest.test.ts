@@ -26,7 +26,16 @@ describe('telegram dest keys', () => {
 describe('parseAddTgCommand', () => {
   it('parses all', () => {
     expect(parseAddTgCommand('/addtg 111 all')).toEqual({
-      sourceGroupId: '111',
+      sourceGroupIds: ['111'],
+      filterMode: 'all',
+      keywords: [],
+      inboundOnly: true,
+    });
+  });
+
+  it('parses /watch multi ids as all', () => {
+    expect(parseAddTgCommand('/watch 111,222,333')).toEqual({
+      sourceGroupIds: ['111', '222', '333'],
       filterMode: 'all',
       keywords: [],
       inboundOnly: true,
@@ -35,21 +44,21 @@ describe('parseAddTgCommand', () => {
 
   it('parses twoway opt-in', () => {
     expect(parseAddTgCommand('/addtg 111 all twoway')).toMatchObject({
-      sourceGroupId: '111',
+      sourceGroupIds: ['111'],
       inboundOnly: false,
     });
   });
 
   it('parses readonly explicitly', () => {
     expect(parseAddTgCommand('/addtg 111 all readonly')).toMatchObject({
-      sourceGroupId: '111',
+      sourceGroupIds: ['111'],
       inboundOnly: true,
     });
   });
 
   it('parses keywords (default readonly)', () => {
     expect(parseAddTgCommand('/addtg 111 keywords sale,hot')).toEqual({
-      sourceGroupId: '111',
+      sourceGroupIds: ['111'],
       filterMode: 'keywords',
       keywords: ['sale', 'hot'],
       inboundOnly: true,

@@ -6,20 +6,22 @@ Setup:
    /stop — tạm dừng login QR đang chờ quét
 3) /zalochats · /zalogroups · /zalofriends (alias /groups /friends /chats)
 4) /addrule ... — Zalo→Zalo
-5) Telegram (mỗi tenant 1 forum):
+5) Telegram (mỗi tenant 1 forum) — xem trước group:
    /tgbind <forum_id> → /tgadmins <tg_user_id,...>
-   /addtg <nguồn> all  (hoặc trong forum: /useradd)
+   /watch <id[,id2,...]>  — forward ALL tin → topic TG (alias /addtg … all)
+   (hoặc trong forum: /useradd)
 6) /rules — xem / sửa / bật / tắt / xóa
 
 /addrule:
 /addrule <id_nguồn> <id_đích,...> all
 /addrule <id_nguồn> tg all
 
-/addtg (cần đã /tgbind):
-/addtg <id_nguồn> all
-/addtg <id_nguồn> all          (mặc định readonly; thêm twoway nếu cần)
+/watch · /addtg (cần đã /tgbind):
+/watch <id_nguồn[,id2,...]>
+/addtg <id_nguồn[,id2,...]> all
+/addtg <id> keywords a,b   (sau khi xem ổn mới lọc)
 
-Chi tiết: /help addrule · /help addtg
+Chi tiết: /help addrule · /help addtg · /help watch
 
 Lệnh khác:
 /status · /zalochats [user|group] · /zalogroups · /zalofriends

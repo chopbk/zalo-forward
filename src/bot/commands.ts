@@ -22,7 +22,7 @@ import {
   listRules,
   setRuleEnabled,
 } from '../db/rules.js';
-import { listTopicsByTenant } from '../db/telegram-topics.js';
+import { findTopicById, listTopicsByTenant } from '../db/telegram-topics.js';
 import {
   bindTenantForum,
   getTenantTelegram,
@@ -33,12 +33,16 @@ import { MAX_QR_SENDS, startQrLogin, stopQrLogin } from '../personal/login-qr.js
 import { formatRelativeTime } from '../personal/adapter.js';
 import { sessionManager } from '../personal/manager.js';
 import { detectSimpleCycles } from '../relay/match.js';
-import { verifyTelegramConfig, verifyTelegramForum } from '../telegram/client.js';
+import { getTelegramApi, verifyTelegramConfig, verifyTelegramForum } from '../telegram/client.js';
 import {
   updateRuleWithTelegram,
   upsertRuleWithTelegram,
 } from '../telegram/resolve-targets.js';
-import { isTelegramDest } from '../telegram/dest.js';
+import { isTelegramDest, parseTelegramDest } from '../telegram/dest.js';
+import {
+  backfillTopicHistory,
+  HISTORY_DEFAULT_LIMIT,
+} from '../telegram/history.js';
 import type { ZaloBotControl, BotInbound } from './adapter.js';
 import { handleAdminCommand, resolveTenantRef } from './admin.js';
 import {
@@ -318,7 +322,14 @@ async function handleInbound(bot: ZaloBotControl, msg: BotInbound): Promise<void
       await bot.sendText(zaloUserId, ADD_RULE_HELP);
       return;
     }
-    if (topic === 'addtg' || topic === 'tg' || topic === 'telegram') {
+    if (
+      topic === 'addtg' ||
+      topic === 'tg' ||
+      topic === 'telegram' ||
+      topic === 'watch' ||
+      topic === 'preview' ||
+      topic === 'mirror'
+    ) {
       await bot.sendText(
         zaloUserId,
         ADDTG_USAGE +
@@ -396,6 +407,12 @@ async function handleInbound(bot: ZaloBotControl, msg: BotInbound): Promise<void
     text.startsWith('/addrule ') ||
     text === '/addtg' ||
     text.startsWith('/addtg ') ||
+    text === '/watch' ||
+    text.startsWith('/watch ') ||
+    text === '/preview' ||
+    text.startsWith('/preview ') ||
+    text === '/mirror' ||
+    text.startsWith('/mirror ') ||
     text === '/tgstatus' ||
     text.startsWith('/tgstatus ') ||
     text === '/tgbind' ||
@@ -844,7 +861,16 @@ async function handleInbound(bot: ZaloBotControl, msg: BotInbound): Promise<void
     return;
   }
 
-  if (text === '/addtg' || text.startsWith('/addtg ')) {
+  if (
+    text === '/addtg' ||
+    text.startsWith('/addtg ') ||
+    text === '/watch' ||
+    text.startsWith('/watch ') ||
+    text === '/preview' ||
+    text.startsWith('/preview ') ||
+    text === '/mirror' ||
+    text.startsWith('/mirror ')
+  ) {
     const session = getSession(tenant.id);
     if (session?.status !== 'active') {
       await bot.sendText(zaloUserId, 'Cần /login trước.\nXem /help addtg');
@@ -870,27 +896,88 @@ async function handleInbound(bot: ZaloBotControl, msg: BotInbound): Promise<void
       return;
     }
     try {
-      await ensureGroupNames(tenant.id, [parsed.sourceGroupId]);
-      const { rule, created, tgDest } = await upsertRuleWithTelegram({
-        tenantId: tenant.id,
-        sourceGroupId: parsed.sourceGroupId,
-        zaloTargets: [],
-        wantsTelegram: true,
-        filterMode: parsed.filterMode,
-        keywords: parsed.keywords,
-        inboundOnly: parsed.inboundOnly,
-        mergeExistingZalo: true,
-      });
-      const sourceLabel = formatGroupLabel(tenant.id, rule.sourceGroupId);
-      const targetLabels = formatGroupList(tenant.id, rule.targets);
+      const ids = parsed.sourceGroupIds;
+      if (ids.length > 1) {
+        await bot.sendText(
+          zaloUserId,
+          `Đang gắn ${ids.length} group → topic TG` +
+            (parsed.inboundOnly ? ' (readonly)' : '') +
+            '…',
+        );
+      }
+      await ensureGroupNames(tenant.id, ids);
+
+      const lines: string[] = [];
+      let ok = 0;
+      let fail = 0;
+      const doHistory = parsed.filterMode === 'all';
+      const api = doHistory ? getTelegramApi() : null;
+      const adapter = doHistory ? sessionManager.getAdapter(tenant.id) : null;
+
+      for (const sourceGroupId of ids) {
+        try {
+          const { rule, created, tgDest } = await upsertRuleWithTelegram({
+            tenantId: tenant.id,
+            sourceGroupId,
+            zaloTargets: [],
+            wantsTelegram: true,
+            filterMode: parsed.filterMode,
+            keywords: parsed.keywords,
+            inboundOnly: parsed.inboundOnly,
+            threadKind: 'group',
+            mergeExistingZalo: true,
+          });
+          ok += 1;
+          const sourceLabel = formatGroupLabel(tenant.id, rule.sourceGroupId);
+          lines.push(
+            `${created ? '+' : '~'} #${rule.id} ${sourceLabel} → ${tgDest ?? '?'}` +
+              (parsed.filterMode === 'keywords'
+                ? ` [${parsed.keywords.join(',')}]`
+                : ' [all]'),
+          );
+
+          if (doHistory && tgDest && adapter && api && sessionManager.isRunning(tenant.id)) {
+            const topicId = parseTelegramDest(tgDest);
+            const topic = topicId != null ? findTopicById(topicId) : null;
+            if (topic) {
+              try {
+                const hist = await backfillTopicHistory(
+                  api,
+                  adapter,
+                  topic,
+                  HISTORY_DEFAULT_LIMIT,
+                );
+                lines.push(
+                  `  ↳ history +${hist.loaded}` +
+                    (hist.skipped ? ` (có sẵn ${hist.skipped})` : '') +
+                    (hist.failed ? ` lỗi ${hist.failed}` : ''),
+                );
+              } catch (histErr) {
+                lines.push(
+                  `  ↳ history lỗi: ${histErr instanceof Error ? histErr.message : histErr}`,
+                );
+              }
+            }
+          }
+        } catch (err) {
+          fail += 1;
+          logger.error({ err, sourceGroupId }, 'addtg/watch failed');
+          lines.push(
+            `✗ ${sourceGroupId} — ${err instanceof Error ? err.message : 'lỗi'}`,
+          );
+        }
+      }
+
       await bot.sendText(
         zaloUserId,
-        `${created ? 'Đã tạo' : 'Đã cập nhật'} luật #${rule.id}\n` +
-          `${sourceLabel}\n→ ${targetLabels}\n` +
-          `Lọc: ${rule.filterMode}` +
-          (rule.filterMode === 'keywords' ? ` [${rule.keywords.join(', ')}]` : '') +
-          `\nTopic: ${tgDest ?? '—'}` +
-          (parsed.inboundOnly ? '\n(readonly — không reply topic→Zalo)' : ''),
+        [
+          `✅ xong: ok=${ok} fail=${fail}`,
+          ...lines,
+          parsed.inboundOnly ? '(readonly — không reply topic→Zalo)' : '',
+          'Xem forum Telegram; ổn thì /addrule keywords sang group đích.',
+        ]
+          .filter(Boolean)
+          .join('\n'),
       );
     } catch (err) {
       await bot.sendText(
