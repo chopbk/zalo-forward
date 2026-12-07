@@ -4,6 +4,8 @@ export type ThreadKind = 'user' | 'group';
 
 /** source_group_id đặc biệt: topic gom mọi chat 1-1 chưa /useradd */
 export const DM_INBOX_SOURCE = '__dm_inbox__';
+/** source_group_id đặc biệt: topic gom mọi group chưa có luật */
+export const GROUP_INBOX_SOURCE = '__group_inbox__';
 
 export type TelegramTopic = {
   telegramTopicId: number;
@@ -22,6 +24,19 @@ export function isDmInboxTopic(
   topic: Pick<TelegramTopic, 'sourceGroupId'>,
 ): boolean {
   return topic.sourceGroupId === DM_INBOX_SOURCE;
+}
+
+export function isGroupInboxTopic(
+  topic: Pick<TelegramTopic, 'sourceGroupId'>,
+): boolean {
+  return topic.sourceGroupId === GROUP_INBOX_SOURCE;
+}
+
+/** DM Inbox hoặc Group Inbox — topic gom nhiều nguồn. */
+export function isCatchAllInboxTopic(
+  topic: Pick<TelegramTopic, 'sourceGroupId'>,
+): boolean {
+  return isDmInboxTopic(topic) || isGroupInboxTopic(topic);
 }
 
 type Row = {
@@ -121,6 +136,20 @@ export function markAsDmInbox(topicId: number, title?: string): void {
        WHERE telegram_topic_id = ?`,
     )
     .run(DM_INBOX_SOURCE, title ?? null, topicId);
+}
+
+/** Đánh dấu topic làm Group Inbox. */
+export function markAsGroupInbox(topicId: number, title?: string): void {
+  getDb()
+    .prepare(
+      `UPDATE telegram_topics
+       SET source_group_id = ?,
+           thread_kind = 'group',
+           inbound_only = 1,
+           topic_title = COALESCE(?, topic_title)
+       WHERE telegram_topic_id = ?`,
+    )
+    .run(GROUP_INBOX_SOURCE, title ?? null, topicId);
 }
 
 export function updateTopicRuleId(topicId: number, ruleId: number): void {

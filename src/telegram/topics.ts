@@ -2,6 +2,7 @@ import type { Api } from 'grammy';
 import logger from '../config/logger.js';
 import {
   DM_INBOX_SOURCE,
+  GROUP_INBOX_SOURCE,
   findTopicById,
   findTopicBySource,
   insertTelegramTopic,
@@ -15,6 +16,7 @@ import { getGroupName } from '../db/rules.js';
 import {
   requireTenantForum,
   setDmInbox,
+  setGroupInbox,
 } from '../db/tenant-telegram.js';
 import { getTelegramApi, truncateTopicTitle } from './client.js';
 import { telegramDestKey } from './dest.js';
@@ -198,6 +200,73 @@ export async function ensureDmInboxTopic(
       await api.deleteForumTopic(chatId, topicId);
     } catch (delErr) {
       logger.warn({ delErr, topicId }, 'Failed to delete orphan DM inbox topic');
+    }
+    throw err;
+  }
+}
+
+/**
+ * Tạo (hoặc tái dùng) topic "Group Inbox" — gom tin group chưa có luật.
+ * Readonly; reply chỉ khi reply đúng tin đã bridge.
+ */
+export async function ensureGroupInboxTopic(
+  tenantId: number,
+): Promise<{ topic: TelegramTopic; created: boolean }> {
+  if (!isTelegramEnabled()) {
+    throw new Error('Telegram chưa bật. Điền TELEGRAM_BOT_TOKEN trong .env');
+  }
+  const api = getTelegramApi();
+  if (!api) {
+    throw new Error('Telegram chưa bật. Điền TELEGRAM_BOT_TOKEN trong .env');
+  }
+
+  const forum = requireTenantForum(tenantId);
+  const chatId = forum.forumGroupId;
+  const existing = findTopicBySource(tenantId, GROUP_INBOX_SOURCE, chatId);
+  if (existing && !existing.topicMissing) {
+    setGroupInbox(tenantId, {
+      enabled: true,
+      topicId: existing.telegramTopicId,
+    });
+    return { topic: existing, created: false };
+  }
+  if (existing?.topicMissing) {
+    const recreated = await recreateTopic(api, existing);
+    setGroupInbox(tenantId, {
+      enabled: true,
+      topicId: recreated.telegramTopicId,
+    });
+    return { topic: recreated, created: true };
+  }
+
+  const title = truncateTopicTitle('Group Inbox · group chưa map');
+  const created = await api.createForumTopic(chatId, title);
+  const topicId = created.message_thread_id;
+  try {
+    const topic = insertTelegramTopic({
+      telegramTopicId: topicId,
+      tenantId,
+      ruleId: null,
+      sourceGroupId: GROUP_INBOX_SOURCE,
+      telegramChatId: chatId,
+      topicTitle: title,
+      inboundOnly: true,
+      threadKind: 'group',
+    });
+    setGroupInbox(tenantId, { enabled: true, topicId });
+    logger.info(
+      { tenantId, topicId, forum: chatId },
+      'Created Group Inbox topic',
+    );
+    return { topic, created: true };
+  } catch (err) {
+    try {
+      await api.deleteForumTopic(chatId, topicId);
+    } catch (delErr) {
+      logger.warn(
+        { delErr, topicId },
+        'Failed to delete orphan Group Inbox topic',
+      );
     }
     throw err;
   }

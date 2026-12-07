@@ -3,7 +3,7 @@ import logger from '../config/logger.js';
 import {
   canReplyFromTopic,
   findTopicById,
-  isDmInboxTopic,
+  isCatchAllInboxTopic,
 } from '../db/telegram-topics.js';
 import { canRelay, findTenantById, getSession } from '../db/tenants.js';
 import {
@@ -39,7 +39,7 @@ export async function forwardTopicReplyToZalo(input: {
     return;
   }
 
-  const inbox = isDmInboxTopic(topic);
+  const inbox = isCatchAllInboxTopic(topic);
   if (!inbox && !canReplyFromTopic(topic)) {
     logger.info(
       { topicId: input.topicId, inboundOnly: topic.inboundOnly },
@@ -114,7 +114,7 @@ export async function forwardTopicReplyToZalo(input: {
     if (images.length === 0) {
       throw new Error('Không lấy được file ảnh từ Telegram');
     }
-    const kind = inbox ? 'user' : topic.threadKind;
+    const kind = topic.threadKind;
     const result = await adapter.sendImages(
       targetThreadId,
       images,
@@ -157,7 +157,7 @@ export async function forwardTopicReplyToZalo(input: {
   const styles = telegramEntitiesToZaloStyles(text, input.entities);
   const result = await adapter.sendText(targetThreadId, text, {
     styles: styles.length ? styles : undefined,
-    threadKind: inbox ? 'user' : topic.threadKind,
+    threadKind: topic.threadKind,
     quote,
   });
 
@@ -169,7 +169,7 @@ export async function forwardTopicReplyToZalo(input: {
         zaloMsgId: result.messageId,
         zaloCliMsgId: result.cliMsgId,
         zaloThreadId: targetThreadId,
-        threadKind: inbox ? 'user' : topic.threadKind,
+        threadKind: topic.threadKind,
         telegramChatId: topic.telegramChatId,
         telegramMessageId: input.telegramMessageId,
         telegramTopicId: topic.telegramTopicId,
@@ -184,7 +184,7 @@ export async function forwardTopicReplyToZalo(input: {
     {
       topicId: input.topicId,
       threadId: targetThreadId,
-      threadKind: inbox ? 'user' : topic.threadKind,
+      threadKind: topic.threadKind,
       quoted: !!quote,
       inbox,
     },

@@ -1,6 +1,7 @@
 import { getEnv } from '../config/env.js';
 import logger from '../config/logger.js';
 import {
+  getGroupName,
   listEnabledRulesForSource,
   touchFriendActivity,
   touchGroupActivity,
@@ -37,7 +38,9 @@ import { isTelegramDest, parseTelegramDest, telegramDestKey } from '../telegram/
 import { sendPayloadToTelegramTopic } from '../telegram/send.js';
 import {
   findTopicById,
+  isCatchAllInboxTopic,
   isDmInboxTopic,
+  isGroupInboxTopic,
   setThreadKind,
 } from '../db/telegram-topics.js';
 import { upsertMessageLink } from '../db/message-links.js';
@@ -67,8 +70,11 @@ export async function handleGroupInbound(
 
   const rules = listEnabledRulesForSource(tenant.id, msg.groupId);
   if (rules.length === 0) {
-    // 1-1 chưa /useradd → gom vào DM Inbox (nếu bật)
+    // 1-1 chưa /useradd → DM Inbox; group chưa luật → Group Inbox
     if (msg.threadKind === 'user' && enqueueDmInbox(tenant, msg)) {
+      return;
+    }
+    if (msg.threadKind !== 'user' && enqueueGroupInbox(tenant, msg)) {
       return;
     }
     logger.debug(
@@ -261,6 +267,59 @@ function enqueueDmInbox(tenant: Tenant, msg: NormalizedGroupMessage): boolean {
   return true;
 }
 
+/** Gom tin group chưa có luật vào Group Inbox. Trả true nếu đã enqueue. */
+function enqueueGroupInbox(
+  tenant: Tenant,
+  msg: NormalizedGroupMessage,
+): boolean {
+  const cfg = getTenantTelegram(tenant.id);
+  if (!cfg?.groupInboxEnabled || !cfg.groupInboxTopicId) return false;
+  const topic = findTopicById(cfg.groupInboxTopicId);
+  if (!topic || topic.topicMissing || !isGroupInboxTopic(topic)) return false;
+
+  const groupId = msg.groupId;
+  const groupName = getGroupName(tenant.id, groupId)?.trim() || groupId;
+  const who = msg.isSelf
+    ? 'Bạn'
+    : msg.senderName?.trim() || msg.senderId || '?';
+  const label = `${groupName} · ${who}`;
+
+  const body = formatForwardBody(msg);
+  const hasImages = msg.images.length > 0;
+  const item: ForwardJobPayload = {
+    sourceGroupId: groupId,
+    destGroupId: telegramDestKey(topic.telegramTopicId),
+    destType: 'telegram',
+    telegramTopicId: topic.telegramTopicId,
+    telegramChatId: topic.telegramChatId,
+    text: body.text,
+    rawText: msg.text ?? '',
+    reformatted: body.reformatted,
+    images: hasImages ? msg.images : undefined,
+    styles: body.styles.length > 0 ? body.styles : undefined,
+    mentions: body.mentions,
+    sourceMessageId: msg.messageId,
+    sourceTs: msg.ts,
+    preferNativeForward: false,
+    senderName: label,
+    isSelf: msg.isSelf,
+    threadKind: 'group',
+  };
+
+  enqueueForwardJobs(tenant.id, [item]);
+  logger.info(
+    {
+      tenantId: tenant.id,
+      groupId,
+      topicId: topic.telegramTopicId,
+      messageId: msg.messageId,
+      sender: who,
+    },
+    'Enqueued group → Group Inbox',
+  );
+  return true;
+}
+
 function buildSignalStore(
   signal: SignalMeta | null,
 ): ForwardJobPayload['signalStore'] {
@@ -335,15 +394,15 @@ async function processOneJob(): Promise<boolean> {
         throw new Error(`Invalid telegram dest: ${payload.destGroupId}`);
       }
       const topicMeta = findTopicById(topicId);
-      const toInbox = topicMeta ? isDmInboxTopic(topicMeta) : false;
+      const toInbox = topicMeta ? isCatchAllInboxTopic(topicMeta) : false;
       const tgMsgId = await sendPayloadToTelegramTopic({
         topicId,
         chatId: payload.telegramChatId,
         text: payload.text,
         styles: payload.styles,
         images: payload.images,
-        // 1-1 riêng: topic đã là người đó — chỉ prefix "Bạn:".
-        // Inbox gom nhiều người → luôn hiện tên + id.
+        // Topic riêng 1-1: chỉ prefix "Bạn:".
+        // Inbox gom nhiều nguồn → hiện tên + id để /watch|/useradd.
         senderName: toInbox
           ? payload.senderName ?? payload.sourceGroupId
           : payload.threadKind === 'user'

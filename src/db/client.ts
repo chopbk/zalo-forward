@@ -41,7 +41,7 @@ export type ForwardRuleRow = {
 
 let db: Database.Database | null = null;
 
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 
 export function getDb(): Database.Database {
   if (db) return db;
@@ -426,6 +426,25 @@ function migrate(database: Database.Database): void {
     database.exec(`
       ALTER TABLE tenant_telegram ADD COLUMN dm_inbox_topic_id INTEGER;
       ALTER TABLE tenant_telegram ADD COLUMN dm_inbox_enabled INTEGER NOT NULL DEFAULT 0;
+    `);
+    database
+      .prepare(
+        `INSERT INTO schema_meta(key, value) VALUES('version', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      )
+      .run('10');
+    logger.info({ version: 10 }, 'DB migrated');
+  }
+
+  const after10 = database
+    .prepare(`SELECT value FROM schema_meta WHERE key = 'version'`)
+    .get() as { value: string } | undefined;
+  const ver10 = after10 ? Number(after10.value) : 0;
+
+  if (ver10 < 11) {
+    database.exec(`
+      ALTER TABLE tenant_telegram ADD COLUMN group_inbox_topic_id INTEGER;
+      ALTER TABLE tenant_telegram ADD COLUMN group_inbox_enabled INTEGER NOT NULL DEFAULT 0;
     `);
     database
       .prepare(

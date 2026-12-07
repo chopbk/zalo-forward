@@ -26,6 +26,8 @@ import { findTopicById, listTopicsByTenant } from '../db/telegram-topics.js';
 import {
   bindTenantForum,
   getTenantTelegram,
+  setDmInbox,
+  setGroupInbox,
   setTenantTelegramAdmins,
   unbindTenantForum,
 } from '../db/tenant-telegram.js';
@@ -43,6 +45,10 @@ import {
   backfillTopicHistory,
   HISTORY_DEFAULT_LIMIT,
 } from '../telegram/history.js';
+import {
+  ensureDmInboxTopic,
+  ensureGroupInboxTopic,
+} from '../telegram/topics.js';
 import type { ZaloBotControl, BotInbound } from './adapter.js';
 import { handleAdminCommand, resolveTenantRef } from './admin.js';
 import {
@@ -59,6 +65,7 @@ import {
   parseSetRuleArgs,
 } from './parse-addrule.js';
 import { ADDTG_USAGE, parseAddTgCommand } from './parse-addtg.js';
+import { inboxUsage, parseInboxCommand } from './parse-inbox.js';
 
 async function ensureGroupNames(tenantId: number, groupIds: string[]): Promise<void> {
   const missing = groupIds.filter(
@@ -337,6 +344,14 @@ async function handleInbound(bot: ZaloBotControl, msg: BotInbound): Promise<void
       );
       return;
     }
+    if (topic === 'inbox' || topic === 'dminbox') {
+      await bot.sendText(zaloUserId, inboxUsage('dm'));
+      return;
+    }
+    if (topic === 'ginbox' || topic === 'groupinbox') {
+      await bot.sendText(zaloUserId, inboxUsage('group'));
+      return;
+    }
     let help = USER_HELP;
     if (isAdmin(zaloUserId)) help += `\n\n${ADMIN_HELP}`;
     await bot.sendText(zaloUserId, help);
@@ -413,6 +428,12 @@ async function handleInbound(bot: ZaloBotControl, msg: BotInbound): Promise<void
     text.startsWith('/preview ') ||
     text === '/mirror' ||
     text.startsWith('/mirror ') ||
+    text === '/inbox' ||
+    text.startsWith('/inbox ') ||
+    text === '/ginbox' ||
+    text.startsWith('/ginbox ') ||
+    text === '/groupinbox' ||
+    text.startsWith('/groupinbox ') ||
     text === '/tgstatus' ||
     text.startsWith('/tgstatus ') ||
     text === '/tgbind' ||
@@ -818,6 +839,120 @@ async function handleInbound(bot: ZaloBotControl, msg: BotInbound): Promise<void
     return;
   }
 
+  if (
+    text === '/inbox' ||
+    text.startsWith('/inbox ') ||
+    text === '/ginbox' ||
+    text.startsWith('/ginbox ') ||
+    text === '/groupinbox' ||
+    text.startsWith('/groupinbox ')
+  ) {
+    if (!isTelegramEnabled()) {
+      await bot.sendText(
+        zaloUserId,
+        'Telegram chưa cấu hình trên server (TELEGRAM_BOT_TOKEN).',
+      );
+      return;
+    }
+    if (!getTenantTelegram(tenant.id)) {
+      await bot.sendText(
+        zaloUserId,
+        'Chưa gắn forum. /tgbind <forum_group_id>\nXem /tgstatus',
+      );
+      return;
+    }
+    const parsed = parseInboxCommand(text);
+    if ('error' in parsed) {
+      await bot.sendText(zaloUserId, parsed.error);
+      return;
+    }
+    try {
+      const cfg = getTenantTelegram(tenant.id)!;
+      if (parsed.kind === 'dm') {
+        if (parsed.action === 'status') {
+          const topic =
+            cfg.dmInboxTopicId != null
+              ? findTopicById(cfg.dmInboxTopicId)
+              : null;
+          await bot.sendText(
+            zaloUserId,
+            [
+              `DM Inbox: ${cfg.dmInboxEnabled ? 'BẬT' : 'TẮT'}`,
+              topic
+                ? `Topic: #${topic.telegramTopicId} — ${topic.topicTitle ?? 'DM Inbox'}`
+                : 'Topic: (chưa gắn)',
+              '',
+              inboxUsage('dm'),
+            ].join('\n'),
+          );
+          return;
+        }
+        if (parsed.action === 'off') {
+          setDmInbox(tenant.id, { enabled: false });
+          await bot.sendText(
+            zaloUserId,
+            'Đã tắt DM Inbox. Tin 1-1 chưa map sẽ không vào Telegram.',
+          );
+          return;
+        }
+        const { topic, created } = await ensureDmInboxTopic(tenant.id);
+        await bot.sendText(
+          zaloUserId,
+          [
+            created ? 'Đã tạo topic DM Inbox.' : 'Dùng lại topic DM Inbox.',
+            `Topic #${topic.telegramTopicId} — ${topic.topicTitle ?? 'DM Inbox'}`,
+            'Đã BẬT. Tin 1-1 chưa map sẽ gom vào đây.',
+          ].join('\n'),
+        );
+        return;
+      }
+
+      // group inbox
+      if (parsed.action === 'status') {
+        const topic =
+          cfg.groupInboxTopicId != null
+            ? findTopicById(cfg.groupInboxTopicId)
+            : null;
+        await bot.sendText(
+          zaloUserId,
+          [
+            `Group Inbox: ${cfg.groupInboxEnabled ? 'BẬT' : 'TẮT'}`,
+            topic
+              ? `Topic: #${topic.telegramTopicId} — ${topic.topicTitle ?? 'Group Inbox'}`
+              : 'Topic: (chưa gắn)',
+            '',
+            inboxUsage('group'),
+          ].join('\n'),
+        );
+        return;
+      }
+      if (parsed.action === 'off') {
+        setGroupInbox(tenant.id, { enabled: false });
+        await bot.sendText(
+          zaloUserId,
+          'Đã tắt Group Inbox. Tin group chưa có luật sẽ không vào Telegram.',
+        );
+        return;
+      }
+      const { topic, created } = await ensureGroupInboxTopic(tenant.id);
+      await bot.sendText(
+        zaloUserId,
+        [
+          created ? 'Đã tạo topic Group Inbox.' : 'Dùng lại topic Group Inbox.',
+          `Topic #${topic.telegramTopicId} — ${topic.topicTitle ?? 'Group Inbox'}`,
+          'Đã BẬT. Mọi tin group chưa có luật sẽ gom vào đây.',
+          'Xem ổn → /watch <id> hoặc /addrule …',
+        ].join('\n'),
+      );
+    } catch (err) {
+      await bot.sendText(
+        zaloUserId,
+        `Lỗi: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    return;
+  }
+
   if (text === '/tgstatus') {
     if (!isTelegramEnabled()) {
       await bot.sendText(
@@ -845,6 +980,9 @@ async function handleInbound(bot: ZaloBotControl, msg: BotInbound): Promise<void
         forumLine,
         cfg
           ? `TG admins: ${cfg.adminIds.join(', ') || '(trống — dùng TELEGRAM_ADMIN_IDS global nếu có)'}`
+          : null,
+        cfg
+          ? `DM Inbox: ${cfg.dmInboxEnabled ? `BẬT #${cfg.dmInboxTopicId ?? '?'}` : 'tắt'} · Group Inbox: ${cfg.groupInboxEnabled ? `BẬT #${cfg.groupInboxTopicId ?? '?'}` : 'tắt'}`
           : null,
         `Topics: ${topics.length}`,
         ...topics.slice(0, 10).map(

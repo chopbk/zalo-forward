@@ -6,15 +6,20 @@ import {
   getTenantTelegram,
   isForumAdmin,
   setDmInbox,
+  setGroupInbox,
   type TenantTelegram,
 } from '../db/tenant-telegram.js';
 import {
   DM_INBOX_SOURCE,
+  GROUP_INBOX_SOURCE,
   findTopicById,
   insertTelegramTopic,
+  isCatchAllInboxTopic,
   isDmInboxTopic,
+  isGroupInboxTopic,
   listTopicsByTenant,
   markAsDmInbox,
+  markAsGroupInbox,
   setInboundOnly,
   setThreadKind,
   updateTopicTitle,
@@ -32,7 +37,11 @@ import { formatRelativeTime } from '../personal/adapter.js';
 import { sessionManager } from '../personal/manager.js';
 import { getTelegramBot, getTelegramApi, verifyTelegramForum } from './client.js';
 import { forwardTopicReplyToZalo } from './outbound.js';
-import { ensureDmInboxTopic, recreateTopicById } from './topics.js';
+import {
+  ensureDmInboxTopic,
+  ensureGroupInboxTopic,
+  recreateTopicById,
+} from './topics.js';
 import { upsertRuleWithTelegram } from './resolve-targets.js';
 import { parseTelegramDest, telegramDestKey } from './dest.js';
 import { getDb } from '../db/client.js';
@@ -134,6 +143,7 @@ function wireHandlers(bot: Bot): void {
     '/del — reply tin → xoá TG + thu hồi Zalo',
     '/readonly | /twoway — đổi một chiều / hai chiều',
     '/inbox on|off|here|status — gom tin 1-1 chưa map vào 1 topic',
+    '/ginbox on|off|here|status — gom tin group chưa luật vào 1 topic',
     '/zalochats [user|group] — chat Zalo gần đây',
     '/zalogroups · /zalofriends — chỉ group / chỉ 1-1',
     '',
@@ -196,6 +206,7 @@ function wireHandlers(bot: Bot): void {
         `Topics: ${topics.length}`,
         `Rules: ${listRules(forum.cfg.tenantId).length}`,
         `DM Inbox: ${forum.cfg.dmInboxEnabled ? `BẬT #${forum.cfg.dmInboxTopicId ?? '?'}` : 'tắt'}`,
+        `Group Inbox: ${forum.cfg.groupInboxEnabled ? `BẬT #${forum.cfg.groupInboxTopicId ?? '?'}` : 'tắt'}`,
       ].join('\n'),
     );
   });
@@ -211,7 +222,11 @@ function wireHandlers(bot: Bot): void {
     const lines = topics.map((t) => {
       const flag = t.inboundOnly ? 'RO' : 'RW';
       const miss = t.topicMissing ? ' MISSING' : '';
-      const inbox = isDmInboxTopic(t) ? ' INBOX' : '';
+      const inbox = isDmInboxTopic(t)
+        ? ' DM-INBOX'
+        : isGroupInboxTopic(t)
+          ? ' G-INBOX'
+          : '';
       return `#${t.telegramTopicId} [${flag}${miss}${inbox}] ${t.sourceGroupId}` +
         (t.topicTitle ? `\n  ${t.topicTitle}` : '');
     });
@@ -312,6 +327,104 @@ function wireHandlers(bot: Bot): void {
     }
 
     await ctx.reply('Dùng: /inbox · /inbox on · /inbox off · /inbox here');
+  });
+
+  bot.command(['ginbox', 'groupinbox'], async (ctx) => {
+    const forum = requireForumAdmin(ctx);
+    if (!forum) return;
+    const arg = (ctx.message?.text ?? '')
+      .replace(/^\/\S+\s*/, '')
+      .trim()
+      .toLowerCase();
+    const cfg = getTenantTelegram(forum.cfg.tenantId) ?? forum.cfg;
+
+    if (!arg || arg === 'status' || arg === 'st') {
+      const topic =
+        cfg.groupInboxTopicId != null
+          ? findTopicById(cfg.groupInboxTopicId)
+          : null;
+      await ctx.reply(
+        [
+          `Group Inbox: ${cfg.groupInboxEnabled ? 'BẬT' : 'TẮT'}`,
+          topic
+            ? `Topic: #${topic.telegramTopicId} — ${topic.topicTitle ?? 'Group Inbox'}`
+            : 'Topic: (chưa gắn)',
+          '',
+          'Lệnh:',
+          '/ginbox on — tạo topic gom tin group + bật',
+          '/ginbox off — tắt (giữ topic)',
+          '/ginbox here — dùng topic hiện tại làm group inbox',
+          '',
+          'Tin group chưa có luật → vào Group Inbox.',
+          'Thấy hay → /useradd <id> hoặc Zalo /watch <id>.',
+        ].join('\n'),
+      );
+      return;
+    }
+
+    if (arg === 'off' || arg === 'disable' || arg === '0') {
+      setGroupInbox(forum.cfg.tenantId, { enabled: false });
+      await ctx.reply(
+        'Đã tắt Group Inbox. Tin group chưa luật sẽ không vào Telegram.',
+      );
+      return;
+    }
+
+    if (arg === 'on' || arg === 'enable' || arg === '1') {
+      const { topic, created } = await ensureGroupInboxTopic(forum.cfg.tenantId);
+      await ctx.reply(
+        [
+          created ? 'Đã tạo topic Group Inbox.' : 'Dùng lại topic Group Inbox.',
+          `Topic #${topic.telegramTopicId} — ${topic.topicTitle ?? 'Group Inbox'}`,
+          'Đã BẬT. Tin group chưa có luật sẽ gom vào đây.',
+        ].join('\n'),
+      );
+      return;
+    }
+
+    if (arg === 'here' || arg === 'this') {
+      const threadId = ctx.message?.message_thread_id;
+      if (threadId == null) {
+        await ctx.reply('Chạy /ginbox here bên trong một forum topic.');
+        return;
+      }
+      let topic = findTopicById(threadId);
+      if (!topic) {
+        topic = insertTelegramTopic({
+          telegramTopicId: threadId,
+          tenantId: forum.cfg.tenantId,
+          ruleId: null,
+          sourceGroupId: GROUP_INBOX_SOURCE,
+          telegramChatId: forum.chatId,
+          topicTitle: 'Group Inbox · group chưa map',
+          inboundOnly: true,
+          threadKind: 'group',
+        });
+      } else if (topic.tenantId !== forum.cfg.tenantId) {
+        await ctx.reply('Topic không thuộc forum này.');
+        return;
+      } else if (!isGroupInboxTopic(topic)) {
+        if (/^\d+$/.test(topic.sourceGroupId) || isCatchAllInboxTopic(topic)) {
+          await ctx.reply(
+            `Topic #${threadId} đang map \`${topic.sourceGroupId}\`.\n` +
+              'Dùng /ginbox on (tạo topic mới) hoặc topic trống.',
+          );
+          return;
+        }
+        markAsGroupInbox(threadId, 'Group Inbox · group chưa map');
+        topic = findTopicById(threadId)!;
+      }
+      setGroupInbox(forum.cfg.tenantId, {
+        enabled: true,
+        topicId: topic.telegramTopicId,
+      });
+      await ctx.reply(
+        `Đã BẬT Group Inbox tại topic #${topic.telegramTopicId}.`,
+      );
+      return;
+    }
+
+    await ctx.reply('Dùng: /ginbox · /ginbox on · /ginbox off · /ginbox here');
   });
 
   bot.command(['useradd', 'user_add', 'addtg'], async (ctx) => {

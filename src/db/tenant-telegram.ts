@@ -9,6 +9,9 @@ export type TenantTelegram = {
   /** Topic gom mọi tin 1-1 chưa /useradd */
   dmInboxTopicId: number | null;
   dmInboxEnabled: boolean;
+  /** Topic gom mọi tin group chưa có luật (xem trước) */
+  groupInboxTopicId: number | null;
+  groupInboxEnabled: boolean;
   updatedAt: string;
 };
 
@@ -19,6 +22,8 @@ type Row = {
   enabled: number;
   dm_inbox_topic_id?: number | null;
   dm_inbox_enabled?: number | null;
+  group_inbox_topic_id?: number | null;
+  group_inbox_enabled?: number | null;
   updated_at: string;
 };
 
@@ -33,6 +38,11 @@ function mapRow(row: Row): TenantTelegram {
         ? Number(row.dm_inbox_topic_id)
         : null,
     dmInboxEnabled: Number(row.dm_inbox_enabled ?? 0) === 1,
+    groupInboxTopicId:
+      row.group_inbox_topic_id != null && Number(row.group_inbox_topic_id) > 0
+        ? Number(row.group_inbox_topic_id)
+        : null,
+    groupInboxEnabled: Number(row.group_inbox_enabled ?? 0) === 1,
     updatedAt: row.updated_at,
   };
 }
@@ -134,6 +144,29 @@ export function setDmInbox(
       `UPDATE tenant_telegram
        SET dm_inbox_enabled = ?,
            dm_inbox_topic_id = ?,
+           updated_at = datetime('now')
+       WHERE tenant_id = ?`,
+    )
+    .run(enabled ? 1 : 0, topicId, tenantId);
+  return getTenantTelegram(tenantId);
+}
+
+/** Bật/tắt + gắn topic gom tin group chưa có luật. */
+export function setGroupInbox(
+  tenantId: number,
+  opts: { enabled?: boolean; topicId?: number | null },
+): TenantTelegram | null {
+  const existing = getTenantTelegram(tenantId);
+  if (!existing) return null;
+  const enabled =
+    opts.enabled != null ? opts.enabled : existing.groupInboxEnabled;
+  const topicId =
+    opts.topicId !== undefined ? opts.topicId : existing.groupInboxTopicId;
+  getDb()
+    .prepare(
+      `UPDATE tenant_telegram
+       SET group_inbox_enabled = ?,
+           group_inbox_topic_id = ?,
            updated_at = datetime('now')
        WHERE tenant_id = ?`,
     )
