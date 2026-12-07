@@ -146,6 +146,7 @@ export class ZaloBotControl {
 
   private async pollLoop(): Promise<void> {
     const timeout = getEnv().ZALO_BOT_POLL_TIMEOUT_SEC;
+    let backoffMs = 2000;
     while (!this.pollAbort) {
       try {
         const res = await fetch(`${this.apiBase}/getUpdates`, {
@@ -153,11 +154,29 @@ export class ZaloBotControl {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ timeout: String(timeout) }),
         });
-        const json = (await res.json()) as {
+        const raw = await res.text();
+        let json: {
           ok?: boolean;
           result?: unknown;
           description?: string;
         };
+        try {
+          json = JSON.parse(raw) as typeof json;
+        } catch {
+          // Gateway/WAF đôi khi trả HTML thay JSON → bot "câm"
+          logger.error(
+            {
+              status: res.status,
+              ctype: res.headers.get('content-type'),
+              body: raw.slice(0, 120).replace(/\s+/g, ' '),
+            },
+            'Zalo getUpdates non-JSON — backoff',
+          );
+          await sleep(backoffMs);
+          backoffMs = Math.min(backoffMs * 2, 30_000);
+          continue;
+        }
+        backoffMs = 2000;
         if (!res.ok || json.ok === false) {
           const desc = String(json.description ?? '');
           // Long-poll hết hạn là bình thường — không spam WARN
@@ -168,7 +187,7 @@ export class ZaloBotControl {
             { status: res.status, description: json.description },
             'Zalo getUpdates non-OK',
           );
-          await sleep(2000);
+          await sleep(backoffMs);
           continue;
         }
         if (json.result == null) continue;
@@ -186,7 +205,8 @@ export class ZaloBotControl {
       } catch (err) {
         if (this.pollAbort) break;
         logger.error({ err }, 'Zalo getUpdates poll error');
-        await sleep(2000);
+        await sleep(backoffMs);
+        backoffMs = Math.min(backoffMs * 2, 30_000);
       }
     }
   }
