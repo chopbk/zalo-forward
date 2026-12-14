@@ -104,6 +104,19 @@ export async function startTelegramBot(): Promise<void> {
   const bot = getTelegramBot();
   if (!bot || started) return;
 
+  bot.catch((err) => {
+    const ctx = err.ctx;
+    logger.error(
+      {
+        err: err.error,
+        updateId: ctx?.update?.update_id,
+        chatId: ctx?.chat?.id,
+        threadId: ctx?.message?.message_thread_id,
+      },
+      'Telegram bot handler error (kept running)',
+    );
+  });
+
   wireHandlers(bot);
   started = true;
   void bot.start({
@@ -891,9 +904,11 @@ function wireHandlers(bot: Bot): void {
       return;
     }
     const kindLabel = topic.threadKind === 'user' ? 'chat 1-1' : 'group';
-    await ctx.reply(
-      `📜 Đang nạp ${HISTORY_DEFAULT_LIMIT} tin gần nhất (${kindLabel}) ${topic.sourceGroupId}…`,
-    );
+    await ctx
+      .reply(
+        `📜 Đang nạp ${HISTORY_DEFAULT_LIMIT} tin gần nhất (${kindLabel}) ${topic.sourceGroupId}…`,
+      )
+      .catch(() => undefined);
     try {
       const hist = await backfillTopicHistory(
         api,
@@ -902,21 +917,25 @@ function wireHandlers(bot: Bot): void {
         HISTORY_DEFAULT_LIMIT,
       );
       if (hist.emptyHint) {
-        await ctx.reply(`⚠️ ${hist.emptyHint}`);
+        await ctx.reply(`⚠️ ${hist.emptyHint}`).catch(() => undefined);
         return;
       }
-      await ctx.reply(
-        hist.loaded === 0 && hist.skipped > 0
-          ? `ℹ️ Không có tin mới: ${hist.skipped} tin đã có trên topic.`
-          : `✅ Lịch sử: +${hist.loaded} tin mới` +
-              (hist.skipped ? `, đã có sẵn ${hist.skipped}` : '') +
-              (hist.failed ? `, lỗi ${hist.failed}` : ''),
-      );
+      await ctx
+        .reply(
+          hist.loaded === 0 && hist.skipped > 0
+            ? `ℹ️ Không có tin mới: ${hist.skipped} tin đã có trên topic.`
+            : `✅ Lịch sử: +${hist.loaded} tin mới` +
+                (hist.skipped ? `, đã có sẵn ${hist.skipped}` : '') +
+                (hist.failed ? `, lỗi ${hist.failed}` : ''),
+        )
+        .catch(() => undefined);
     } catch (err) {
       logger.error({ err, topicId }, 'manual history backfill failed');
-      await ctx.reply(
-        `⚠️ Nạp lịch sử thất bại: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      await ctx
+        .reply(
+          `⚠️ Nạp lịch sử thất bại: ${err instanceof Error ? err.message : String(err)}`,
+        )
+        .catch(() => undefined);
     }
   });
 

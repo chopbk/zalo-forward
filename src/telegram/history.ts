@@ -12,7 +12,8 @@ import { sendPayloadToTelegramTopic } from './send.js';
 export const GROUP_HISTORY_DEFAULT_LIMIT = 50;
 export const HISTORY_DEFAULT_LIMIT = GROUP_HISTORY_DEFAULT_LIMIT;
 const FETCH_MULTIPLIER = 3;
-const SEND_GAP_MS = 350;
+/** Chậm hơn một chút để tránh flood → Telegram 429 khi /history. */
+const SEND_GAP_MS = 600;
 
 export type BackfillResult = {
   loaded: number;
@@ -103,7 +104,7 @@ export async function backfillTopicHistory(
     }
 
     try {
-      const tgMsgId = await sendPayloadToTelegramTopic({
+      const tgMsgId = await sendWith429Retry({
         topicId,
         chatId,
         text: msg.text,
@@ -139,6 +140,11 @@ export async function backfillTopicHistory(
         { err, messageId: msg.messageId, topicId },
         'Failed to backfill one history message',
       );
+      const waitMs = telegramRetryAfterMs(err);
+      if (waitMs != null) {
+        // Đừng tiếp tục spam khi đã bị rate-limit
+        await sleep(waitMs * 1000 + 500);
+      }
     }
   }
 
@@ -176,4 +182,29 @@ export async function backfillTopicHistory(
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+function telegramRetryAfterMs(err: unknown): number | null {
+  if (!err || typeof err !== 'object') return null;
+  const e = err as {
+    error_code?: number;
+    parameters?: { retry_after?: number };
+  };
+  if (e.error_code !== 429) return null;
+  const after = e.parameters?.retry_after;
+  return typeof after === 'number' && after > 0 ? after : 30;
+}
+
+async function sendWith429Retry(
+  payload: Parameters<typeof sendPayloadToTelegramTopic>[0],
+): Promise<number | null> {
+  try {
+    return await sendPayloadToTelegramTopic(payload);
+  } catch (err) {
+    const wait = telegramRetryAfterMs(err);
+    if (wait == null) throw err;
+    logger.warn({ wait }, 'Telegram 429 during history — waiting then retry once');
+    await sleep(wait * 1000 + 500);
+    return sendPayloadToTelegramTopic(payload);
+  }
 }
