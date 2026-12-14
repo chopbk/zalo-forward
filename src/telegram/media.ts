@@ -1,13 +1,9 @@
-import dns from 'node:dns';
 import https from 'node:https';
 import http from 'node:http';
 import logger from '../config/logger.js';
+import { preferIpv4Outbound } from '../config/network.js';
 
-try {
-  dns.setDefaultResultOrder('ipv4first');
-} catch {
-  // older node
-}
+preferIpv4Outbound();
 
 export async function downloadUrlToBuffer(
   url: string,

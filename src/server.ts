@@ -2,6 +2,7 @@ import express from 'express';
 import { mkdirSync } from 'node:fs';
 import { getEnv } from './config/env.js';
 import logger from './config/logger.js';
+import { preferIpv4Outbound } from './config/network.js';
 import { getDb } from './db/client.js';
 import { ZaloBotControl } from './bot/adapter.js';
 import { wireBotCommands } from './bot/commands.js';
@@ -13,6 +14,8 @@ import {
   stopJobWorker,
 } from './relay/engine.js';
 import { startTelegramBot, stopTelegramBot } from './telegram/bot.js';
+
+preferIpv4Outbound();
 
 async function main(): Promise<void> {
   const env = getEnv();
